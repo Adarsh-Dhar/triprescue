@@ -27,4 +27,5 @@ Any single Node web service (e.g. Render): build `npm install`, start `npm start
 
 ## Limits
 Mock provider (in memory), per-browser trips, no login. Benchmark is simulated.
+AI-parsed fares are untrusted until the traveller confirms them (the fare is editable on the confirm screen). Each new booking is capped at ₹3000 and fares above ₹10,000 are rejected at parse time; fare and refund accuracy still depend on the traveller's confirmation.
 # triprescue

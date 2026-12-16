@@ -7,7 +7,7 @@ const sample = {
     flight: { code: '6E 2045 (sample)', from: 'Bhubaneswar', to: 'Delhi', arrive: '2027-01-10T15:00:00+05:30' },
     train: { code: '12015 Ajmer Shatabdi (sample)', from: 'Delhi', to: 'Jaipur', depart: '2027-01-10T17:30:00+05:30', fare: 1000 },
 };
-const TRANSFER = 90, BUDGET = 800; // minutes airport to station; max extra rupees. CONFUSED: tune both.
+const TRANSFER = 90, BUDGET = 800, MAX_FARE = 3000; // minutes airport to station; max extra rupees; cap total spend. CONFUSED: tune all.
 const state = async (sid) => {
     const trip = get(sid + ':trip', sample);
     const delay = get(sid + ':delay', 0);
@@ -15,10 +15,11 @@ const state = async (sid) => {
     const eta = Date.parse(trip.flight.arrive) + delay * 60000;
     const buffer = Math.round((Date.parse(trip.train.depart) - eta) / 60000);
     return {
-        trip, delay, eta, buffer,
+        trip, confirmed: get(sid + ':confirmed', true), delay, eta, buffer,
         risk: buffer < TRANSFER,
         budget: BUDGET,
         options: get(sid + ':options', []),
+        searched: get(sid + ':searched', false),
         actions: mine,
         bookings: await provider(`/bookings?sid=${sid}`),
         refund: get(sid + ':received', false)
@@ -40,6 +41,7 @@ const routes = {
         routes: [
             'GET  /api/state              current trip, risk, options, ledger, bookings, refund',
             'POST /api/trips/parse        {text}  extract flight+train from pasted tickets (uses Gemini)',
+            'POST /api/trips/confirm      {fare?}  confirm parsed tickets; optionally correct the fare',
             'POST /api/trips/delay        {minutes}  delay the flight, recompute risk and ranked options',
             'POST /api/options/approve    {code}  queue a booking for a ranked train option',
             'POST /api/chaos              {type}  inject a fault: timeout | crash | lookupDown',
@@ -53,17 +55,36 @@ const routes = {
         const t = await parse(String(text ?? '').slice(0, 4000));
         await reset(sid);
         set(sid + ':trip', t);
+        set(sid + ':confirmed', false); // AI-read tickets wait for the traveller to confirm
+    },
+    'POST /api/trips/confirm': async ({ fare }, sid) => {
+        const t = get(sid + ':trip', null);
+        if (!t)
+            throw new Error('No tickets parsed yet');
+        if (fare !== undefined) {
+            const f = Number(fare);
+            if (!Number.isFinite(f) || f < 0 || f > 10000)
+                throw new Error('Fare must be a number between 0 and 10000');
+            t.train.fare = f;
+            set(sid + ':trip', t);
+        }
+        set(sid + ':confirmed', true);
     },
     'POST /api/trips/delay': async ({ minutes }, sid) => {
+        if (!get(sid + ':confirmed', true))
+            throw new Error('Confirm your tickets first');
         set(sid + ':delay', Number(minutes) || 0);
         const s = await state(sid);
         const trains = await provider('/trains');
-        const ok = trains.filter(t => (Date.parse(t.depart) - s.eta) / 60000 >= TRANSFER && t.fare - s.trip.train.fare <= BUDGET);
+        const ok = trains.filter(t => !t.soldOut && (Date.parse(t.depart) - s.eta) / 60000 >= TRANSFER && t.fare - s.trip.train.fare <= BUDGET && t.fare <= MAX_FARE);
         set(sid + ':options', s.risk ? await rank(ok) : []);
+        set(sid + ':searched', true);
     },
     'POST /api/options/approve': async ({ code }, sid) => {
         const s = await state(sid);
-        const o = s.options.find(o => o.code === code);
+        if (!s.confirmed)
+            throw new Error('Confirm your tickets first');
+        const o = s.options.find(o => o.code === code && !o.soldOut);
         if (!s.risk || !o)
             throw new Error('Option not available');
         db.prepare("DELETE FROM actions WHERE id=? AND status='failed'").run(sid + ':book');

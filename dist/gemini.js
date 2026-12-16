@@ -26,9 +26,29 @@ export async function rank(options) {
     }
     return options.map(o => ({ ...o, reason: 'Sorted by departure (AI unavailable)' }));
 }
+const validTrip = (t) => !!t?.flight && !!t?.train &&
+    ['from', 'to', 'arrive'].every(k => typeof t.flight[k] === 'string' && t.flight[k]) &&
+    ['from', 'to', 'depart'].every(k => typeof t.train[k] === 'string' && t.train[k]) &&
+    !!Date.parse(t.flight.arrive) && !!Date.parse(t.train.depart) &&
+    Number.isFinite(t.train.fare) && t.train.fare >= 0;
 export async function parse(text) {
-    const t = (await ask(`Extract JSON {"flight":{"code","from","to","arrive"},"train":{"code","from","to","depart","fare":number}} from these tickets. Times as ISO 8601 with +05:30. Text:\n${text}`));
-    if (!Date.parse(t.flight?.arrive) || !Date.parse(t.train?.depart) || !(t.train.fare >= 0))
-        throw new Error('Could not read both tickets');
-    return t;
+    const prompt = `Extract JSON {"flight":{"code","from","to","arrive"},"train":{"code","from","to","depart","fare":number}} from these tickets. Times as ISO 8601 with +05:30. Return only the JSON object. Text:\n${text}`;
+    let fareError = null;
+    for (let i = 0; i < 2; i++) {
+        try {
+            const raw = await ask(prompt);
+            const t = (Array.isArray(raw) ? raw[0] : raw); // Gemini sometimes wraps the object in an array
+            if (validTrip(t)) {
+                if (t.train.fare > 10000) { // injected or hallucinated fares; retrying won't help
+                    fareError = new Error('Fare looks too high. Check the ticket text.');
+                    break;
+                }
+                t.flight.code ||= ''; // tickets may not carry a flight/train number
+                t.train.code ||= '';
+                return t;
+            }
+        }
+        catch { /* retry once, then report failure */ }
+    }
+    throw fareError ?? new Error('Could not read both tickets');
 }
