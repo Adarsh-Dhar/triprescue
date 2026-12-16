@@ -1,0 +1,10 @@
+services:
+  - type: web
+    name: triprescue
+    runtime: node
+    plan: free
+    buildCommand: npm install && npm run build
+    startCommand: npm start
+    envVars:
+      - { key: GEMINI_API_KEY, sync: false }
+      - { key: NODE_VERSION, value: "22.13.0" }

@@ -1,0 +1,19 @@
+{
+  "name": "triprescue",
+  "type": "module",
+  "engines": { "node": ">=22.13" },
+  "scripts": {
+    "build": "tsc",
+    "start": "node dist/start.js",
+    "dev": "tsx watch src/start.ts",
+    "bench": "tsx src/bench.ts"
+  },
+  "dependencies": {
+    "@google/genai": "^2"
+  },
+  "devDependencies": {
+    "@types/node": "^22",
+    "tsx": "^4",
+    "typescript": "^5"
+  }
+}
