@@ -22,6 +22,13 @@ flowchart LR
 ## Demo
 Delay flight → Crash worker after next booking → Approve → worker restarts → ledger shows "Verified by lookup".
 
+## Investigator
+When a reply is lost and lookup is down, it checks the booking list, ticket messages and bank statement.
+Gemini reads the messages; plain code returns `booked` only on a unique full match, else `unsure`. It never rebuys.
+`npm run bench:investigate` tests the rules; add `-- --gemini` to test real extraction.
+All sources are simulated. A forged message with matching details would pass.
+No false bookings in our final test runs; AI extraction can still make mistakes.
+
 ## Deploy
 Any single Node web service (e.g. Render): build `npm install`, start `npm start`, set GEMINI_API_KEY.
 

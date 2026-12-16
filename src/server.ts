@@ -113,7 +113,9 @@ const routes: Record<string, RouteHandler> = {
     const o = s.options.find(o => o.code === code && !o.soldOut);
     if (!s.risk || !o) throw new Error('Option not available');
     db.prepare("DELETE FROM actions WHERE id=? AND status='failed'").run(sid + ':book');
-    add(sid + ':book', 'book', { code: o.code, fare: o.fare, oldFare: s.trip.train.fare });
+    // CONFUSED: passenger is a fixed sample name. Take it from the parsed ticket in a real version.
+    add(sid + ':book', 'book', { code: o.code, fare: o.fare, oldFare: s.trip.train.fare,
+      date: o.depart.slice(0, 10), passenger: 'TEST TRAVELLER', approvedAt: new Date().toISOString() });
   },
 
   'POST /api/chaos': async ({ type }, sid) => {

@@ -40,12 +40,23 @@ http.createServer(async (req, res) => {
     }
     if (url.pathname === '/evidence') {
         const source = url.searchParams.get('source');
-        const down = source === 'listing' ? 'listDown' : source === 'inbox' ? 'lateEmail' : '';
+        const down = source === 'listing' ? 'listDown' : '';
         if ((f[down] ?? 0) > 0) {
             f[down]--;
             return send({ error: 'Unavailable' }, 503);
         }
         const ids = Object.keys(bookings).filter(k => k.startsWith(sid + '_'));
+        if (source === 'inbox') { // messages like a real ticket email: no request ID
+            if ((f.lateEmail ?? 0) > 0) {
+                f.lateEmail--;
+                return send([]);
+            }
+            return send(ids.filter(k => bookings[k].kind === 'book').map(k => {
+                const b = bookings[k];
+                const pnr = '8' + String(parseInt(k.slice(-8), 16)).padStart(9, '0').slice(-9);
+                return `IRCTC e-ticket. PNR ${pnr}, train ${b.code.split(' ')[0]}, journey ${b.date}, passenger ${b.passenger}, fare Rs ${b.fare}, booked ${b.boughtAt}`;
+            }));
+        }
         return send(source === 'statement'
             ? [...ids, ...[...debitsOnly].filter(k => k.startsWith(sid + '_'))]
             : ids);
@@ -59,12 +70,14 @@ http.createServer(async (req, res) => {
     }
     if (trains.find(t => t.code === d.payload?.code)?.soldOut && d.kind === 'book')
         return send({ error: 'Sold out' }, 409);
-    if (f.debitOnly) {
+    // Debit-only is per request: once money is taken without a ticket, every retry
+    // for that ID drops too, so the ledger exhausts attempts and asks a human.
+    if (f.debitOnly || debitsOnly.has(d.id)) {
         f.debitOnly = 0;
         debitsOnly.add(d.id);
         return req.socket.destroy();
     }
-    bookings[d.id] ??= { id: d.id, kind: d.kind, ...d.payload };
+    bookings[d.id] ??= { id: d.id, kind: d.kind, ...d.payload, boughtAt: new Date().toISOString() };
     if (f.timeout) {
         f.timeout = 0;
         return req.socket.destroy(); // booked, reply lost
