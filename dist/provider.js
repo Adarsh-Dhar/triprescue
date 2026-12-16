@@ -1,5 +1,6 @@
 // SIMULATED train and payment provider. Say so in the demo.
 import http from 'node:http';
+const debitsOnly = new Set(); // money taken, no ticket
 let bookings = {};
 let faults = {};
 const trains = [
@@ -24,15 +25,30 @@ http.createServer(async (req, res) => {
     if (url.pathname === '/bookings')
         return send(Object.values(bookings).filter(b => b.id.startsWith(sid + '_')));
     if (url.pathname === '/fault') {
-        f[d.type] = d.type === 'lookupDown' ? 3 : 1;
+        f[d.type] = { lookupDown: 3, listDown: 3, lateEmail: 1 }[d.type] ?? 1;
         return send({});
     }
     if (url.pathname === '/reset') {
         for (const id in bookings)
             if (id.startsWith(sid + '_'))
                 delete bookings[id];
+        for (const id of debitsOnly)
+            if (id.startsWith(sid + '_'))
+                debitsOnly.delete(id);
         delete faults[sid];
         return send({});
+    }
+    if (url.pathname === '/evidence') {
+        const source = url.searchParams.get('source');
+        const down = source === 'listing' ? 'listDown' : source === 'inbox' ? 'lateEmail' : '';
+        if ((f[down] ?? 0) > 0) {
+            f[down]--;
+            return send({ error: 'Unavailable' }, 503);
+        }
+        const ids = Object.keys(bookings).filter(k => k.startsWith(sid + '_'));
+        return send(source === 'statement'
+            ? [...ids, ...[...debitsOnly].filter(k => k.startsWith(sid + '_'))]
+            : ids);
     }
     if (url.pathname === '/lookup') {
         if (f.lookupDown > 0) {
@@ -43,6 +59,11 @@ http.createServer(async (req, res) => {
     }
     if (trains.find(t => t.code === d.payload?.code)?.soldOut && d.kind === 'book')
         return send({ error: 'Sold out' }, 409);
+    if (f.debitOnly) {
+        f.debitOnly = 0;
+        debitsOnly.add(d.id);
+        return req.socket.destroy();
+    }
     bookings[d.id] ??= { id: d.id, kind: d.kind, ...d.payload };
     if (f.timeout) {
         f.timeout = 0;

@@ -6,7 +6,8 @@
     "build": "tsc",
     "start": "node dist/start.js",
     "dev": "tsx watch src/start.ts",
-    "bench": "tsx src/bench.ts"
+    "bench": "tsx src/bench.ts",
+    "bench:investigate": "tsx src/bench-investigator.ts"
   },
   "dependencies": {
     "@google/genai": "^2"

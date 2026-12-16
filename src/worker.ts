@@ -1,8 +1,16 @@
-import { db, actions, add, type ActionRow } from './db.js';
+import { investigate } from './investigator.js';
+import { chooseSource } from './gemini.js';
+import { db, get, set, actions, add, type ActionRow } from './db.js';
 import { execute } from './recovery.js';
 import { provider } from './api.js';
 
 const api = {
+  investigate: async (id: string) => {
+    const r = await investigate(id, s => provider<string[]>(`/evidence?source=${s}&id=${id}`), chooseSource);
+    const key = id.split('_')[0] + ':trace';
+    set(key, [...get<string[]>(key, []), ...r.trace].slice(-12));
+    return r.verdict;
+  },
   lookup: async (id: string) => (await provider<{ found: unknown }>(`/lookup?id=${id}`)).found,
   call: async (kind: string, payload: string, id: string) => {
     const r = await provider<{ crash?: boolean }>('/act', { kind, payload: JSON.parse(payload), id });

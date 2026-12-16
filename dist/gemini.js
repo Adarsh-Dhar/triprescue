@@ -52,3 +52,14 @@ export async function parse(text) {
     }
     throw fareError ?? new Error('Could not read both tickets');
 }
+export async function chooseSource(left, trace) {
+    try {
+        const out = await ask(`A train booking reply was lost. Pick the next evidence source to check. Options: ${left.join(', ')}. So far: ${trace.join('; ') || 'nothing'}. Return JSON {"source":string}`);
+        if (left.includes(out.source))
+            return out.source;
+    }
+    catch (e) {
+        console.error('Gemini choose failed, using default order:', e instanceof Error ? e.message : e);
+    }
+    return left[0];
+}

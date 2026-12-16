@@ -21,6 +21,7 @@ const state = async (sid) => {
         options: get(sid + ':options', []),
         searched: get(sid + ':searched', false),
         actions: mine,
+        trace: get(sid + ':trace', []),
         bookings: await provider(`/bookings?sid=${sid}`),
         refund: get(sid + ':received', false)
             ? 'received'

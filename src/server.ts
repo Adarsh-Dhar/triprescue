@@ -21,6 +21,7 @@ interface State {
   options: TrainOption[];
   searched: boolean;
   actions: ActionRow[];
+  trace: string[];
   bookings: unknown[];
   refund: 'received' | 'requested' | 'expected';
 }
@@ -38,6 +39,7 @@ const state = async (sid: string): Promise<State> => {
     options: get<TrainOption[]>(sid + ':options', []),
     searched: get<boolean>(sid + ':searched', false),
     actions: mine,
+    trace: get<string[]>(sid + ':trace', []),
     bookings: await provider<unknown[]>(`/bookings?sid=${sid}`),
     refund: get<boolean>(sid + ':received', false)
       ? 'received'

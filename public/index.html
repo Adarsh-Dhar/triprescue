@@ -13,11 +13,14 @@ li{margin:.4rem 0}.confirmed{color:#188038}.pending{color:#b06000}.failed,.needs
 <button onclick="post('/chaos',{type:'timeout'})">Lose next booking reply</button>
 <button onclick="post('/chaos',{type:'crash'})">Crash worker after next booking</button>
 <button onclick="post('/chaos',{type:'lookupDown'})">Take lookup offline</button>
+<button onclick="post('/chaos',{type:'listDown'})">Take booking list offline</button>
+<button onclick="post('/chaos',{type:'debitOnly'})">Debit money, no ticket</button>
 <button onclick="post('/reset',{})">Reset</button>
 <h2>Fixes</h2><ul id="options"></ul>
 <h2>Action ledger</h2><ul id="ledger"></ul><p id="summary"></p>
 <button onclick="post('/actions/retry',{})">Check stuck actions again</button><button onclick="post('/refund/received',{})">Mark refund received</button>
 <details id="tickets"><summary>Use your own tickets</summary><textarea id="text" rows="5" placeholder="Paste flight and train ticket text"></textarea><button onclick="post('/trips/parse',{text:text.value})">Read tickets</button></details>
+<h2>Investigation</h2><ul id="trace"></ul>
 <p id="error" role="alert"></p>
 <script>
 const esc=s=>String(s).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
@@ -29,6 +32,7 @@ function show(s){
   window.opts=s.options;
   options.innerHTML=s.options.map((o,i)=>`<li>${esc(o.code)}, ${time(o.depart)}, ₹${+o.fare}. ${esc(o.reason)} <button onclick="post('/options/approve',{code:opts[${i}].code})">Approve</button></li>`).join('')||(s.searched&&s.risk?'<li>No safe train found. Needs a human.</li>':'<li>Delay the flight to see fixes.</li>');
   ledger.innerHTML=s.actions.map(a=>`<li class="${a.status}"><b>${a.kind}: ${a.status}</b> (attempts ${a.attempts}) ${esc(a.note)}</li>`).join('')||'<li>No actions yet.</li>';
+  trace.innerHTML=s.trace.map(t=>`<li>${esc(t)}</li>`).join('')||'<li>Runs only when the outcome is unknown.</li>';
   summary.textContent=`Tickets booked at provider: ${s.bookings.filter(b=>b.kind==='book').length}. Old ticket refund: ${s.refund}.`;
 }
 async function post(path,body){

@@ -1,7 +1,15 @@
-import { db, actions, add } from './db.js';
+import { investigate } from './investigator.js';
+import { chooseSource } from './gemini.js';
+import { db, get, set, actions, add } from './db.js';
 import { execute } from './recovery.js';
 import { provider } from './api.js';
 const api = {
+    investigate: async (id) => {
+        const r = await investigate(id, s => provider(`/evidence?source=${s}&id=${id}`), chooseSource);
+        const key = id.split('_')[0] + ':trace';
+        set(key, [...get(key, []), ...r.trace].slice(-12));
+        return r.verdict;
+    },
     lookup: async (id) => (await provider(`/lookup?id=${id}`)).found,
     call: async (kind, payload, id) => {
         const r = await provider('/act', { kind, payload: JSON.parse(payload), id });

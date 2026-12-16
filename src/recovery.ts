@@ -12,6 +12,7 @@ export interface ActionLike {
 export interface RecoveryApi {
   lookup(id: string): Promise<unknown>;
   call(kind: string, payload: string, id: string): Promise<void>;
+  investigate?(id: string): Promise<'booked' | 'unsure'>;
 }
 
 export type SaveFn<A extends ActionLike = ActionLike> = (a: A, patch: Record<string, string | number>) => void;
@@ -22,6 +23,8 @@ export async function execute<A extends ActionLike>(a: A, api: RecoveryApi, save
     try {
       found = await api.lookup(a.request_id);
     } catch {
+      if ((await api.investigate?.(a.request_id).catch(() => 'unsure')) === 'booked')
+        return save(a, { status: 'confirmed', note: 'Proven by investigator, not repeated' });
       a.checks++;
       return save(a, { checks: a.checks, status: a.checks >= 3 ? 'needs_human' : 'pending', note: 'Cannot verify with provider' });
     }
