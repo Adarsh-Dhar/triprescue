@@ -1,0 +1,30 @@
+# TripRescue
+Recovers a self-booked flight + train journey, and never repeats an action without checking first.
+
+## Run
+Node 22.13+. TypeScript. `npm install`, `cp .env.example .env`, add your Gemini key, `npm run dev` (or `npm run build && npm start`), open http://localhost:3000. `npm run bench` for the failure test.
+
+Agent API: `GET /api` lists the routes. All state is per-session via the `sid` cookie; POSTs return the new state.
+
+## Design
+`server.js` (API, risk rule, budget) → SQLite ledger → `worker.js` → `recovery.js` → `provider.js` (simulated).
+Gemini reads tickets and ranks fixes. Payments and retries are plain code.
+
+```mermaid
+flowchart LR
+  UI[Dashboard] --> S[server.js]
+  S --> G[Gemini: read and rank]
+  S --> L[(SQLite ledger)]
+  W[worker.js + recovery.js] <--> L
+  W -->|lookup, then act| P[Simulated provider]
+```
+
+## Demo
+Delay flight → Crash worker after next booking → Approve → worker restarts → ledger shows "Verified by lookup".
+
+## Deploy
+Any single Node web service (e.g. Render): build `npm install`, start `npm start`, set GEMINI_API_KEY.
+
+## Limits
+Mock provider (in memory), per-browser trips, no login. Benchmark is simulated.
+# triprescue
