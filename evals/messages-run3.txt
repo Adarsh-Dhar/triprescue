@@ -1,0 +1,5 @@
+
+> eval
+> tsx src/eval.ts --runs=1
+
+run 1: { messages: 50, falseBooked: [], missed: [], apiErrors: 2 }
