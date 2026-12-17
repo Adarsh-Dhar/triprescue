@@ -4,6 +4,7 @@ import { db, get, set, actions, add, type ActionRow } from './db.js';
 import { provider } from './api.js';
 import { rank, parse, type Trip, type TrainOption } from './gemini.js';
 import { trainRefund, type Money } from './rules.js';
+import { actionCard } from './card.js';
 
 const sample: Trip = {
   flight: { code: '6E 2045 (sample)', from: 'Bhubaneswar', to: 'Delhi', arrive: '2027-01-10T15:00:00+05:30' },
@@ -79,7 +80,7 @@ const routes: Record<string, RouteHandler> = {
       'POST /api/reset              wipe this session\'s trip, ledger rows and provider state',
     ],
   }),
-  'GET /api/state': async (_b, sid) => state(sid),
+  'GET /api/state': async (_b, sid) => withCard(await state(sid)),
 
   'POST /api/trips/parse': async ({ text }, sid) => {
     const t = await parse(String(text ?? '').slice(0, 4000));
@@ -170,6 +171,11 @@ const routes: Record<string, RouteHandler> = {
   'POST /api/reset': async (_b, sid) => reset(sid),
 };
 
+const withCard = (s: Awaited<ReturnType<typeof state>>) => ({
+  ...s,
+  card: s.searched ? actionCard({ risk: s.risk, delay: s.delay, fare: s.trip.train.fare, quote: s.refundQuote, options: s.options }) : null,
+});
+
 http.createServer(async (req, res) => {
   try {
     const url = new URL(req.url ?? '/', 'http://x');
@@ -196,7 +202,7 @@ http.createServer(async (req, res) => {
       if (!handler) throw new Error(`Unknown route: ${req.method} ${url.pathname}`);
       const out = await handler(body, sid);
       // Mutating POSTs return the fresh state so callers (UI or agent) see the result.
-      return res.end(JSON.stringify(out ?? (await state(sid))));
+      return res.end(JSON.stringify(out ?? withCard(await state(sid))));
     }
     res.writeHead(404);
     res.end(JSON.stringify({ error: 'Not found' }));
