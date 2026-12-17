@@ -24,10 +24,11 @@ export interface TrainRefundInput {
   cancelAt?: string; // ISO 8601; defaults to now
   travelClass?: TrainClass;
   status?: TicketStatus;
+  count?: number; // passengers; fare is the total for all of them
 }
 
 // What comes back if the traveller cancels this train ticket now.
-export function trainRefund({ fare, departure, cancelAt, travelClass = 'SL', status = 'confirmed' }: TrainRefundInput): Money {
+export function trainRefund({ fare, departure, cancelAt, travelClass = 'SL', status = 'confirmed', count = 1 }: TrainRefundInput): Money {
   const base = { source: TRAIN_SRC, asOf: AS_OF };
   if (status === 'cancelled') return { ...base, amount: 0, label: 'already cancelled', note: 'Nothing left to recover' };
   if (status === 'waitlisted')
@@ -38,7 +39,7 @@ export function trainRefund({ fare, departure, cancelAt, travelClass = 'SL', sta
   if (hours < 8) return { ...base, amount: 0, label: 'cancelled under 8h before departure', note: 'No refund inside the 8-hour window' };
   if (hours < 24) return { ...base, amount: Math.round(fare * 0.5), label: 'cancelled 8-24h before departure', note: '50% of fare refunded' };
   if (hours <= 72) return { ...base, amount: Math.round(fare * 0.75), label: 'cancelled 24-72h before departure', note: '75% of fare refunded' };
-  const flat = FLAT[travelClass];
+  const flat = FLAT[travelClass] * count;
   return { ...base, amount: Math.max(0, fare - flat), label: 'cancelled over 72h before departure', note: `Fare minus ₹${flat} flat charge (excl. GST); Shatabdi/Rajdhani/dynamic fares may differ` };
 }
 

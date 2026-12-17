@@ -4,9 +4,10 @@ import { db, get, set, actions, add } from './db.js';
 import { provider } from './api.js';
 import { rank, parse } from './gemini.js';
 import { trainRefund } from './rules.js';
+import { actionCard } from './card.js';
 const sample = {
     flight: { code: '6E 2045 (sample)', from: 'Bhubaneswar', to: 'Delhi', arrive: '2027-01-10T15:00:00+05:30' },
-    train: { code: '12015 Ajmer Shatabdi (sample)', from: 'Delhi', to: 'Jaipur', depart: '2027-01-10T17:30:00+05:30', fare: 1000 },
+    train: { code: '12015 Ajmer Shatabdi (sample)', from: 'Delhi', to: 'Jaipur', depart: '2027-01-10T17:30:00+05:30', fare: 1000, passengers: ['TEST TRAVELLER'] },
 };
 const TRANSFER = 90, BUDGET = 800, MAX_FARE = 3000; // minutes airport to station; max extra rupees; cap total spend. CONFUSED: tune all.
 const state = async (sid) => {
@@ -29,7 +30,7 @@ const state = async (sid) => {
             : mine.find(a => a.kind === 'refund')?.status === 'confirmed'
                 ? 'requested'
                 : 'expected',
-        refundQuote: trainRefund({ fare: trip.train.fare, departure: trip.train.depart, cancelAt: trip.flight.arrive }),
+        refundQuote: trainRefund({ fare: trip.train.fare, departure: trip.train.depart, cancelAt: trip.flight.arrive, count: trip.train.passengers?.length ?? 1 }),
     };
 };
 const reset = async (sid) => {
@@ -44,7 +45,7 @@ const routes = {
         routes: [
             'GET  /api/state              current trip, risk, options, ledger, bookings, refund',
             'POST /api/trips/parse        {text}  extract flight+train from pasted tickets (uses Gemini)',
-            'POST /api/trips/confirm      {fare?}  confirm parsed tickets; optionally correct the fare',
+            'POST /api/trips/confirm      {fare?, passengers?}  confirm parsed tickets; optionally correct fare and names',
             'POST /api/trips/delay        {minutes}  delay the flight, recompute risk and ranked options',
             'POST /api/options/approve    {code}  queue a booking for a ranked train option',
             'POST /api/chaos              {type}  inject a fault: timeout | crash | lookupDown',
@@ -53,22 +54,29 @@ const routes = {
             'POST /api/reset              wipe this session\'s trip, ledger rows and provider state',
         ],
     }),
-    'GET /api/state': async (_b, sid) => state(sid),
+    'GET /api/state': async (_b, sid) => withCard(await state(sid)),
     'POST /api/trips/parse': async ({ text }, sid) => {
         const t = await parse(String(text ?? '').slice(0, 4000));
         await reset(sid);
         set(sid + ':trip', t);
         set(sid + ':confirmed', false); // AI-read tickets wait for the traveller to confirm
     },
-    'POST /api/trips/confirm': async ({ fare }, sid) => {
+    'POST /api/trips/confirm': async ({ fare, passengers }, sid) => {
         const t = get(sid + ':trip', null);
         if (!t)
             throw new Error('No tickets parsed yet');
         if (fare !== undefined) {
             const f = Number(fare);
-            if (!Number.isFinite(f) || f < 0 || f > 10000)
-                throw new Error('Fare must be a number between 0 and 10000');
+            if (!Number.isFinite(f) || f < 0 || f > 40000)
+                throw new Error('Fare must be a number between 0 and 40000');
             t.train.fare = f;
+            set(sid + ':trip', t);
+        }
+        if (passengers !== undefined) {
+            const list = String(passengers).split(',').map(n => n.trim().toUpperCase()).filter(Boolean);
+            if (!list.length || list.length > 4 || new Set(list).size !== list.length)
+                throw new Error('Enter 1 to 4 different names, separated by commas');
+            t.train.passengers = list;
             set(sid + ':trip', t);
         }
         set(sid + ':confirmed', true);
@@ -78,7 +86,9 @@ const routes = {
             throw new Error('Confirm your tickets first');
         set(sid + ':delay', Number(minutes) || 0);
         const s = await state(sid);
-        const trains = await provider('/trains');
+        const n = s.trip.train.passengers?.length ?? 1;
+        // Mock fares are per person. Budget and cap apply to the group total.
+        const trains = (await provider('/trains')).map(t => ({ ...t, fare: t.fare * n }));
         const ok = trains.filter(t => !t.soldOut && (Date.parse(t.depart) - s.eta) / 60000 >= TRANSFER && t.fare - s.trip.train.fare <= BUDGET && t.fare <= MAX_FARE);
         const ranked = s.risk ? await rank(ok) : [];
         // True cost: new fare minus what the held ticket really refunds under Indian rules.
@@ -99,7 +109,7 @@ const routes = {
         const departs = new Date(Date.now() + Number(process.env.DEMO_MINUTES_LEFT || 61) * 60000).toISOString();
         add(sid + ':book', 'book', { departs, code: o.code, fare: o.fare, oldFare: s.trip.train.fare, cancelAt: s.trip.flight.arrive,
             oldDeparts: s.trip.train.depart, oldClass: 'SL',
-            date: o.depart.slice(0, 10), passenger: 'TEST TRAVELLER', approvedAt: new Date().toISOString() });
+            date: o.depart.slice(0, 10), passengers: s.trip.train.passengers ?? ['TEST TRAVELLER'], approvedAt: new Date().toISOString() });
     },
     'POST /api/chaos': async ({ type }, sid) => {
         await provider('/fault', { type, sid });
@@ -118,7 +128,7 @@ const routes = {
         const mask = (t) => t.replace(/\b\d{10}\b/g, x => fake.get(x) ?? fake.set(x, String(9000000000 + fake.size)).get(x));
         mkdirSync('cases', { recursive: true });
         writeFileSync(`cases/${Date.now()}.json`, JSON.stringify({
-            expected: { train: String(p.code).split(' ')[0], date: p.date, passenger: p.passenger, fare: p.fare, since: p.approvedAt },
+            expected: { train: String(p.code).split(' ')[0], date: p.date, passengers: p.passengers ?? (p.passenger ? [p.passenger] : []), fare: p.fare, since: p.approvedAt },
             inbox: inbox.map(m => ({ ...m, text: mask(m.text) })),
             trace: get(sid + ':trace', []).map(mask),
             answer: result,
@@ -126,7 +136,7 @@ const routes = {
         db.prepare('UPDATE actions SET status=?, note=? WHERE id=?')
             .run(result === 'found' ? 'confirmed' : 'failed', 'Resolved by traveller: ' + result, a.id);
         if (result === 'found') {
-            const quote = trainRefund({ fare: p.oldFare, departure: p.oldDeparts ?? p.departs, cancelAt: p.cancelAt, travelClass: p.oldClass ?? 'SL' });
+            const quote = trainRefund({ fare: p.oldFare, departure: p.oldDeparts ?? p.departs, cancelAt: p.cancelAt, travelClass: p.oldClass ?? 'SL', count: p.passengers?.length ?? 1 });
             add(sid + ':refund', 'refund', { code: 'Old ticket refund', amount: quote.amount, rule: quote.label });
         }
     },
@@ -140,6 +150,10 @@ const routes = {
     },
     'POST /api/reset': async (_b, sid) => reset(sid),
 };
+const withCard = (s) => ({
+    ...s,
+    card: s.searched ? actionCard({ risk: s.risk, delay: s.delay, fare: s.trip.train.fare, quote: s.refundQuote, options: s.options }) : null,
+});
 http.createServer(async (req, res) => {
     try {
         const url = new URL(req.url ?? '/', 'http://x');
@@ -168,7 +182,7 @@ http.createServer(async (req, res) => {
                 throw new Error(`Unknown route: ${req.method} ${url.pathname}`);
             const out = await handler(body, sid);
             // Mutating POSTs return the fresh state so callers (UI or agent) see the result.
-            return res.end(JSON.stringify(out ?? (await state(sid))));
+            return res.end(JSON.stringify(out ?? withCard(await state(sid))));
         }
         res.writeHead(404);
         res.end(JSON.stringify({ error: 'Not found' }));

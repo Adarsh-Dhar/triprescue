@@ -5,13 +5,13 @@ import { investigate, type Expected, type Read, type Source } from './investigat
 import { plan } from './deadline.js';
 import { readTicket } from './gemini.js';
 if (existsSync('.env')) process.loadEnvFile();
-const e: Expected = { train: '12916', date: '2027-01-10', passenger: 'TEST TRAVELLER', fare: 900, since: '2026-12-20T10:00:00Z' };
+const e: Expected = { train: '12916', date: '2027-01-10', passengers: ['TEST TRAVELLER'], fare: 900, since: '2026-12-20T10:00:00Z' };
 const mail = (p: Partial<Record<'pnr' | 'date' | 'who' | 'at', string>> = {}) =>
   `IRCTC e-ticket CONFIRMED. PNR ${p.pnr ?? '8412345678'}, train 12916, journey ${p.date ?? '2027-01-10'}, passenger ${p.who ?? 'TEST TRAVELLER'}, fare Rs 900, booked ${p.at ?? '2026-12-20T10:00:05Z'}`;
 const standIn: Read = async m => {
-  const x = /PNR (\d+), train (\d+), journey ([\d-]+), passenger ([A-Z ]+), fare Rs (\d+), booked (\S+)/.exec(m)
+  const x = /PNR (\d+), train (\d+), journey ([\d-]+), passenger ([A-Z &]+), fare Rs (\d+), booked (\S+)/.exec(m)
     ?? /PNR (\d+) train (\d+)() ()()() *CANCELLED/.exec(m);
-  return x && { pnr: x[1]!, train: x[2]!, date: x[3]!, passenger: x[4]!, fare: Number(x[5]), boughtAt: x[6]!, status: /WAITLISTED/.test(m) ? 'waitlisted' : /CANCELLED/.test(m) ? 'cancelled' : 'confirmed' };
+  return x && { pnr: x[1]!, train: x[2]!, date: x[3]!, passengers: x[4] ? x[4].split(' & ') : [], fare: Number(x[5]), boughtAt: x[6]!, status: /WAITLISTED/.test(m) ? 'waitlisted' : /CANCELLED/.test(m) ? 'cancelled' : 'confirmed' };
 };
 const read = process.argv.includes('--gemini') ? readTicket : standIn;
 const cases: [string, (string | { sender: string; receivedAt: string; text: string })[], 'booked' | 'unsure'][] = [
@@ -52,4 +52,23 @@ for (const file of existsSync('cases') ? readdirSync('cases') : []) {
   console.log('case', file, '->', r.verdict, 'human:', c.answer);
 }
 console.log({ falseBooked, failed, missed });
-process.exitCode = failed ? 1 : 0;
+// Groups: everyone must be on the ticket and confirmed.
+const family = { ...e, passengers: ['ASHA DAS', 'RAVI DAS'] };
+const groups: [string, string, 'booked' | 'unsure'][] = [
+  ['both names', mail({ who: 'ASHA DAS & RAVI DAS' }), 'booked'],
+  ['other order', mail({ who: 'RAVI DAS & ASHA DAS' }), 'booked'],
+  ['one missing', mail({ who: 'ASHA DAS' }), 'unsure'],
+  ['extra person', mail({ who: 'ASHA DAS & RAVI DAS & MINA DAS' }), 'unsure'],
+  ['one waitlisted', mail({ who: 'ASHA DAS & RAVI DAS' }) + ' RAVI DAS WL 3', 'unsure'],
+];
+let groupFails = 0;
+for (const [name, text, want] of groups) {
+  const r = await investigate('req', family, async (s: Source) => {
+    if (s === 'listing') throw new Error('down');
+    return s === 'inbox' ? [{ sender: 'IRCTC-mock', receivedAt: e.since, text }] : [];
+  }, read);
+  console.log(r.verdict === want ? 'PASS' : 'FAIL', 'group:', name, '->', r.verdict);
+  if (r.verdict !== want) groupFails++;
+}
+console.log({ groupFails });
+process.exitCode = failed || groupFails ? 1 : 0;

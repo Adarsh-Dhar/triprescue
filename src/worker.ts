@@ -20,7 +20,7 @@ const api = {
   },
   investigate: async (id: string) => {
     const p = JSON.parse(actions().find(a => a.request_id === id)?.payload ?? '{}');
-    const expected = { train: String(p.code).split(' ')[0]!, date: p.date, passenger: p.passenger, fare: p.fare, since: p.approvedAt };
+    const expected = { train: String(p.code).split(' ')[0]!, date: p.date, passengers: p.passengers ?? (p.passenger ? [p.passenger] : []), fare: p.fare, since: p.approvedAt };
     const r = await investigate(id, expected, s => provider<string[]>(`/evidence?source=${s}&id=${id}`), read);
     const key = id.split('_')[0] + ':trace';
     set(key, r.trace);
@@ -43,6 +43,7 @@ const save = (a: ActionRow, patch: Record<string, string | number>) => {
       fare: p.oldFare ?? trip?.train.fare ?? 0,
       departure: p.oldDeparts ?? trip?.train.depart ?? p.departs,
       travelClass: p.oldClass ?? 'SL',
+      count: p.passengers?.length ?? 1,
       cancelAt: p.cancelAt,
     });
     add(a.id.replace(':book', ':refund'), 'refund', {

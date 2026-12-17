@@ -4,7 +4,7 @@ const AS_OF = '2026-12-17'; // date these rules were checked against the sources
 // Flat cancellation charges (per passenger, excl. GST) used only for the >72h slab.
 const FLAT = { '1A': 240, '2A': 200, '3A': 180, CC: 180, SL: 120, '2S': 60 };
 // What comes back if the traveller cancels this train ticket now.
-export function trainRefund({ fare, departure, cancelAt, travelClass = 'SL', status = 'confirmed' }) {
+export function trainRefund({ fare, departure, cancelAt, travelClass = 'SL', status = 'confirmed', count = 1 }) {
     const base = { source: TRAIN_SRC, asOf: AS_OF };
     if (status === 'cancelled')
         return { ...base, amount: 0, label: 'already cancelled', note: 'Nothing left to recover' };
@@ -20,7 +20,7 @@ export function trainRefund({ fare, departure, cancelAt, travelClass = 'SL', sta
         return { ...base, amount: Math.round(fare * 0.5), label: 'cancelled 8-24h before departure', note: '50% of fare refunded' };
     if (hours <= 72)
         return { ...base, amount: Math.round(fare * 0.75), label: 'cancelled 24-72h before departure', note: '75% of fare refunded' };
-    const flat = FLAT[travelClass];
+    const flat = FLAT[travelClass] * count;
     return { ...base, amount: Math.max(0, fare - flat), label: 'cancelled over 72h before departure', note: `Fare minus ₹${flat} flat charge (excl. GST); Shatabdi/Rajdhani/dynamic fares may differ` };
 }
 // Rights a passenger holds when a domestic flight is delayed. Cash amounts only where the rule fixes one.

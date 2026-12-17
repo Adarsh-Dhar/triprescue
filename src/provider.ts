@@ -67,7 +67,8 @@ http.createServer(async (req, res) => {
       return send(ids.filter(k => bookings[k]!.kind === 'book').map(k => {
         const b = bookings[k] as any;
         const pnr = '8' + String(parseInt(k.slice(-8), 16)).padStart(9, '0').slice(-9);
-        const text = `IRCTC e-ticket CONFIRMED. PNR ${pnr}, train ${b.code.split(' ')[0]}, journey ${b.date}, passenger ${b.passenger}, fare Rs ${b.fare}, booked ${b.boughtAt}`;
+        const pax = b.passengers ?? (b.passenger ? [b.passenger] : ['TEST TRAVELLER']);
+        const text = `IRCTC e-ticket CONFIRMED. PNR ${pnr}, train ${b.code.split(' ')[0]}, journey ${b.date}, passenger ${pax.join(' & ')}, fare Rs ${b.fare}, booked ${b.boughtAt}`;
         return { sender: 'IRCTC-mock', receivedAt: b.boughtAt, text };
       }));
     }

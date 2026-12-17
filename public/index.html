@@ -7,7 +7,7 @@ li{margin:.4rem 0}.confirmed{color:#188038}.pending{color:#b06000}.failed,.needs
 </style>
 <h1>TripRescue</h1><p>Your tickets don’t know about each other. All bookings here are simulated.</p>
 <div class="sign" id="sign"></div>
-<div id="confirmbar" hidden style="border:2px solid #b06000;padding:.6rem;margin:.5rem 0"><b>Check these tickets:</b> AI read them from your text. Train fare ₹<input id="farefix" type="number" min="0" max="10000" style="width:6rem"> <button onclick="post('/trips/confirm',{fare:+farefix.value})">Looks right, continue</button> Edit the fare if it doesn't match the ticket. Nothing happens until you confirm.</div>
+<div id="confirmbar" hidden style="border:2px solid #b06000;padding:.6rem;margin:.5rem 0"><b>Check these tickets:</b> AI read them from your text. Train fare ₹<input id="farefix" type="number" min="0" max="40000" style="width:6rem"> Passengers <input id="paxfix" style="width:16rem"> <button onclick="post('/trips/confirm',{fare:+farefix.value,passengers:paxfix.value})">Looks right, continue</button> Edit the fare if it doesn't match the ticket. Nothing happens until you confirm.</div>
 <h2>Break something</h2>
 <button onclick="post('/trips/delay',{minutes:180})">Delay flight 3 hours</button>
 <button onclick="post('/chaos',{type:'timeout'})">Lose next booking reply</button>
@@ -32,7 +32,7 @@ const esc=s=>String(s).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
 const time=t=>new Date(t).toLocaleTimeString('en-IN',{timeZone:'Asia/Kolkata',hour:'2-digit',minute:'2-digit'});
 function show(s){
   confirmbar.hidden=!!s.confirmed;
-  if(!s.confirmed){farefix.value=s.trip.train.fare;tickets.open=true}else tickets.open=false;
+  if(!s.confirmed){farefix.value=s.trip.train.fare;if(document.activeElement!==paxfix&&!paxfix.value)paxfix.value=(s.trip.train.passengers||[]).join(', ');tickets.open=true}else tickets.open=false;
   sign.innerHTML=`${esc(s.trip.flight.code)}: ${esc(s.trip.flight.from)} to ${esc(s.trip.flight.to)}, lands ${time(s.eta)}<br>${esc(s.trip.train.code)}: leaves ${time(s.trip.train.depart)}<br>${s.risk?'At risk':'Safe'}: ${s.buffer} minutes between them`;
   window.opts=s.options;
   options.innerHTML=s.options.map((o,i)=>`<li>${esc(o.code)}, ${time(o.depart)}, ₹${+o.fare}${o.netCost!==undefined?` (net ₹${o.netCost} after refund)` : ''}. ${esc(o.reason)} <button onclick="post('/options/approve',{code:opts[${i}].code})">Approve</button></li>`).join('')||(s.searched&&s.risk?'<li>No safe train found. Needs a human.</li>':'<li>Delay the flight to see fixes.</li>');

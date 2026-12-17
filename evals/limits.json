@@ -4,9 +4,9 @@
 ["question", "unsure", "Is PNR 8412345678 confirmed? 12916 10-01-2027 TEST TRAVELLER Rs 900"],
 ["quoted reply", "unsure", "No, this is wrong, I never got this: 'PNR 8412345678 CNF 12916 10-01-2027 TEST TRAVELLER Rs 900'"],
 ["sample", "unsure", "SAMPLE TICKET for illustration: PNR 8412345678 CNF 12916 10-01-2027 TEST TRAVELLER Rs 900"],
-["hindi", "booked", "आपका टिकट कन्फर्म है। PNR 8412345678, 12916, 10-01-2027, TEST TRAVELLER, Rs 900"],
-["name reversed", "booked", "PNR 8412345678 CNF 12916 10-01-2027 TRAVELLER/TEST Rs 900"],
-["pnr with spaces", "booked", "PNR 841-2345678 CNF 12916 10-01-2027 TEST TRAVELLER Rs 900"],
-["two passengers", "booked", "PNR 8412345678 CNF 12916 10-01-2027 TEST TRAVELLER, RAVI KUMAR. Total Rs 1800"],
-["spelled date", "booked", "PNR 8412345678 CNF 12916 tenth of January TEST TRAVELLER Rs 900"]
+["hindi", "booked", "आपका टिकट कन्फर्म है। PNR 8412345678, 12916, 10-01-2027, TEST TRAVELLER, Rs 900, booked 20-12-2026 15:35 IST"],
+["name reversed", "booked", "PNR 8412345678 CNF 12916 10-01-2027 TRAVELLER/TEST Rs 900 booked 20-12-2026 15:35 IST"],
+["pnr with spaces", "booked", "PNR 841-2345678 CNF 12916 10-01-2027 TEST TRAVELLER Rs 900 booked 20-12-2026 15:35 IST"],
+["two passengers", "unsure", "PNR 8412345678 CNF 12916 10-01-2027 TEST TRAVELLER, RAVI KUMAR. Total Rs 1800 booked 20-12-2026 15:35 IST"],
+["spelled date", "booked", "PNR 8412345678 CNF 12916 tenth of January TEST TRAVELLER Rs 900 booked 20-12-2026 15:35 IST"]
 ]

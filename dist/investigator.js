@@ -3,17 +3,21 @@ import { disagreements } from './crosscheck.js';
 export const SOURCES = ['listing', 'inbox', 'statement'];
 // Sender names can be faked too. This only raises the bar.
 const TRUSTED = new Set(['IRCTC-mock']);
+// PNRs may be written with spaces or dashes ("841-2345678"); compare on digits only.
+const hasPnr = (text, pnr) => text.includes(pnr) || text.replace(/\D/g, '').includes(pnr);
+// Compare name tokens, not strings: Gemini varies on "A & B", "B/A" and casing.
+const names = (l) => (l ?? []).join(' ').toUpperCase().split(/[^A-Z0-9]+/).filter(Boolean).sort().join('|');
 // Returns the fields that do NOT match. Empty means this message fits the pending booking.
 export function mismatches(t, text, e) {
     const bad = [];
-    if (!/^\d{10}$/.test(t.pnr) || !text.includes(t.pnr))
+    if (!/^\d{10}$/.test(t.pnr) || !hasPnr(text, t.pnr))
         bad.push('pnr'); // AI output must be a full PNR present in the message
     if (String(t.train) !== e.train || !text.includes(e.train))
         bad.push('train');
     if (t.date !== e.date)
         bad.push('date');
-    if (String(t.passenger).trim().toUpperCase() !== e.passenger.toUpperCase())
-        bad.push('passenger');
+    if (names(t.passengers) !== names(e.passengers))
+        bad.push('passenger'); // same people, no more, no fewer
     if (Number(t.fare) !== e.fare)
         bad.push('fare');
     // Purchase on the attempt day counts even without a time; older days never do.
@@ -66,10 +70,10 @@ export async function investigate(id, expected, fetch, read, choose = async (lef
                         matched.add(t.pnr);
                 }
                 // Status comes from the newest message about that PNR, by received time.
-                const live = [...matched].filter(p => tickets.filter(([text]) => text.includes(p)).at(-1)?.[1].status === 'confirmed');
+                const live = [...matched].filter(p => tickets.filter(([text]) => hasPnr(text, p)).at(-1)?.[1].status === 'confirmed');
                 // Any 10-digit number may be a second PNR, unless it is clearly labelled as a phone number.
-                const seen = new Set(mail.filter(m => m.text.includes(expected.train)).flatMap(m => [...m.text.matchAll(/\b\d{10}\b/g)].filter(x => !/(help(line)?|call|phone|mobile|mob|contact|ph|\+91)\W{0,4}$/i.test(m.text.slice(0, x.index)))
-                    .map(x => x[0])));
+                const seen = new Set(mail.filter(m => m.text.includes(expected.train)).flatMap(m => [...m.text.matchAll(/\b\d(?:[\d-]?\d){9}\b/g)].filter(x => !/(help(line)?|call|phone|mobile|mob|contact|ph|\+91)\W{0,4}$/i.test(m.text.slice(0, x.index)))
+                    .map(x => x[0].replace(/\D/g, ''))));
                 if (matched.size && !live.length)
                     trace.push('inbox: latest status is not confirmed');
                 if (seen.size > 1)
