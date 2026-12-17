@@ -43,6 +43,7 @@ const save = (a: ActionRow, patch: Record<string, string | number>) => {
       fare: p.oldFare ?? trip?.train.fare ?? 0,
       departure: p.oldDeparts ?? trip?.train.depart ?? p.departs,
       travelClass: p.oldClass ?? 'SL',
+      cancelAt: p.cancelAt,
     });
     add(a.id.replace(':book', ':refund'), 'refund', {
       code: 'Old ticket refund',

@@ -37,7 +37,7 @@ function show(s){
   options.innerHTML=s.options.map((o,i)=>`<li>${esc(o.code)}, ${time(o.depart)}, ₹${+o.fare}${o.netCost!==undefined?` (net ₹${o.netCost} after refund)` : ''}. ${esc(o.reason)} <button onclick="post('/options/approve',{code:opts[${i}].code})">Approve</button></li>`).join('')||(s.searched&&s.risk?'<li>No safe train found. Needs a human.</li>':'<li>Delay the flight to see fixes.</li>');
   ledger.innerHTML=s.actions.map(a=>`<li class="${a.status}"><b>${a.kind}: ${a.status}</b> (attempts ${a.attempts}) ${esc(a.note)}</li>`).join('')||'<li>No actions yet.</li>';
   trace.innerHTML=s.trace.map(t=>`<li>${esc(t)}</li>`).join('')||'<li>Runs only when the outcome is unknown.</li>';
-  summary.textContent=`Tickets booked at provider: ${s.bookings.filter(b=>b.kind==='book').length}. Old ticket refund: ${s.refund}. Cancel now recovers ₹${s.refundQuote.amount} (${esc(s.refundQuote.label)}).`;
+  summary.textContent=`Tickets booked at provider: ${s.bookings.filter(b=>b.kind==='book').length}. Old ticket refund: ${s.refundQuote.amount?s.refund:'none due'}. Cancel now recovers ₹${s.refundQuote.amount} (${esc(s.refundQuote.label)}).`;
 }
 async function post(path,body){
   try{

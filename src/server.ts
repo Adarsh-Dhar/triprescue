@@ -48,7 +48,7 @@ const state = async (sid: string): Promise<State> => {
       : mine.find(a => a.kind === 'refund')?.status === 'confirmed'
         ? 'requested'
         : 'expected',
-    refundQuote: trainRefund({ fare: trip.train.fare, departure: trip.train.depart }),
+    refundQuote: trainRefund({ fare: trip.train.fare, departure: trip.train.depart, cancelAt: trip.flight.arrive }),
   };
 };
 
@@ -122,7 +122,7 @@ const routes: Record<string, RouteHandler> = {
     // CONFUSED: sample trains are in 2027, so the demo pretends departure is 61 minutes away.
     // A real version uses o.depart.
     const departs = new Date(Date.now() + Number(process.env.DEMO_MINUTES_LEFT || 61) * 60000).toISOString();
-    add(sid + ':book', 'book', { departs, code: o.code, fare: o.fare, oldFare: s.trip.train.fare,
+    add(sid + ':book', 'book', { departs, code: o.code, fare: o.fare, oldFare: s.trip.train.fare, cancelAt: s.trip.flight.arrive,
       oldDeparts: s.trip.train.depart, oldClass: 'SL',
       date: o.depart.slice(0, 10), passenger: 'TEST TRAVELLER', approvedAt: new Date().toISOString() });
   },
@@ -153,7 +153,7 @@ const routes: Record<string, RouteHandler> = {
     db.prepare('UPDATE actions SET status=?, note=? WHERE id=?')
       .run(result === 'found' ? 'confirmed' : 'failed', 'Resolved by traveller: ' + result, a.id);
     if (result === 'found') {
-      const quote = trainRefund({ fare: p.oldFare, departure: p.oldDeparts ?? p.departs, travelClass: p.oldClass ?? 'SL' });
+      const quote = trainRefund({ fare: p.oldFare, departure: p.oldDeparts ?? p.departs, cancelAt: p.cancelAt, travelClass: p.oldClass ?? 'SL' });
       add(sid + ':refund', 'refund', { code: 'Old ticket refund', amount: quote.amount, rule: quote.label });
     }
   },
