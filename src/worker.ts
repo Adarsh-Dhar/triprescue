@@ -13,6 +13,7 @@ const read = async (text: string) => {
   cache.set(text, t);
   return t;
 };
+export const deps = { read, crash: (): never => process.exit(1) };
 const api = {
   askHuman: (payload: string) => {
     const d = JSON.parse(payload).departs;
@@ -21,15 +22,16 @@ const api = {
   investigate: async (id: string) => {
     const p = JSON.parse(actions().find(a => a.request_id === id)?.payload ?? '{}');
     const expected = { train: String(p.code).split(' ')[0]!, date: p.date, passengers: p.passengers ?? (p.passenger ? [p.passenger] : []), fare: p.fare, since: p.approvedAt };
-    const r = await investigate(id, expected, s => provider<string[]>(`/evidence?source=${s}&id=${id}`), read);
+    const r = await investigate(id, expected, s => provider<string[]>(`/evidence?source=${s}&id=${id}`), deps.read);
     const key = id.split('_')[0] + ':trace';
     set(key, r.trace);
     return r.verdict;
   },
+  debited: async (id: string) => (await provider<string[]>(`/evidence?source=statement&id=${id}`)).includes(id),
   lookup: async (id: string) => (await provider<{ found: unknown }>(`/lookup?id=${id}`)).found,
   call: async (kind: string, payload: string, id: string) => {
     const r = await provider<{ crash?: boolean }>('/act', { kind, payload: JSON.parse(payload), id });
-    if (r.crash) process.exit(1); // injected crash: booked, but ledger not yet updated
+    if (r.crash) deps.crash(); // injected crash: booked, but ledger not yet updated
   },
 };
 
@@ -58,7 +60,7 @@ const save = (a: ActionRow, patch: Record<string, string | number>) => {
 
 // Wait longer between checks so a late email can arrive.
 const waitUntil = new Map<string, number>();
-while (true) {
+export async function tick() {
   for (const a of actions().filter(a => a.status === 'pending'))
   {
     if (Date.now() < (waitUntil.get(a.id) ?? 0)) continue;
@@ -84,5 +86,8 @@ while (true) {
       else if (bank.includes(a.request_id)) save(a, { note: 'Debited, no ticket proven. Check now and chase the refund' });
     } catch (e) { console.error(e); }
   }
+}
+while (!process.env.CHAOS) {
+  await tick();
   await new Promise(r => setTimeout(r, 2500));
 }

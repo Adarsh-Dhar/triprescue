@@ -7,6 +7,7 @@
     "start": "node dist/start.js",
     "dev": "tsx watch src/start.ts",
     "bench": "tsx src/bench.ts",
+    "chaos": "tsx src/chaos.ts",
     "eval": "tsx src/eval.ts",
     "bench:investigate": "tsx src/bench-investigator.ts",
     "test:rules": "node --import tsx --test src/rules.test.ts src/card.test.ts"

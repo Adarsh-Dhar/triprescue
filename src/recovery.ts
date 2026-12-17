@@ -13,6 +13,7 @@ export interface RecoveryApi {
   lookup(id: string): Promise<unknown>;
   call(kind: string, payload: string, id: string): Promise<void>;
   askHuman?(payload: string): boolean | undefined;
+  debited?(id: string): Promise<boolean>;
   investigate?(id: string): Promise<'booked' | 'unsure'>;
 }
 
@@ -34,6 +35,9 @@ export async function execute<A extends ActionLike>(a: A, api: RecoveryApi, save
   }
   // CONFUSED: "not found" right after a timeout may mean "still processing". This is only safe
   // if the real provider also dedupes on request_id. Check that for any real API.
+  // Money already taken for this request: calling again could charge twice. Unknown counts as taken.
+  if (a.attempts > 0 && (await api.debited?.(a.request_id).catch(() => true)))
+    return save(a, { status: 'needs_human', note: 'Money may be taken but no booking found, not retrying' });
   a.attempts++;
   save(a, { attempts: a.attempts, note: 'Calling provider' }); // written BEFORE the call
   try {

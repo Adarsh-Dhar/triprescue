@@ -8,8 +8,10 @@ export class ProviderError extends Error {
   }
 }
 
+// The chaos tester replaces the transport to call the provider in-process.
+export const net: { fetch: typeof fetch } = { fetch: (...a) => fetch(...a) };
 export const provider = async <T = unknown>(path: string, body?: unknown): Promise<T> => {
-  const r = await fetch(P + path, {
+  const r = await net.fetch(P + path, {
     method: body ? 'POST' : 'GET',
     body: body === undefined ? undefined : JSON.stringify(body),
     signal: AbortSignal.timeout(5000),

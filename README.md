@@ -37,5 +37,6 @@ Any single Node web service (e.g. Render): build `npm install`, start `npm start
 
 ## Limits
 Mock provider (in memory), per-browser trips, no login. Benchmark is simulated.
+`npm run chaos` runs the real server, worker and provider in-process with a fake clock and a stand-in ticket reader. It assumes a ticket never appears after the money is returned, and models a crash as an injected error rather than a killed process.
 AI-parsed fares are untrusted until the traveller confirms them (the fare is editable on the confirm screen). Each new booking is capped at ₹3000 and fares above ₹10,000 are rejected at parse time; fare and refund accuracy still depend on the traveller's confirmation.
 # triprescue

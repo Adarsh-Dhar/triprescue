@@ -64,7 +64,7 @@ const reset = async (sid: string) => {
 type Body = Record<string, any>;
 type RouteHandler = (body: Body, sid: string) => Promise<unknown>;
 
-const routes: Record<string, RouteHandler> = {
+export const routes: Record<string, RouteHandler> = {
   'GET /api': async () => ({
     name: 'triprescue',
     description: 'Recovers a self-booked flight + train journey. POST routes return the new state.',
@@ -159,6 +159,12 @@ const routes: Record<string, RouteHandler> = {
       trace: get<string[]>(sid + ':trace', []).map(mask),
       answer: result,
     }, null, 2));
+    if (result === 'not_found') {
+      // A debit that has not come back means a ticket can still appear: do not allow a new purchase yet.
+      const bank = await provider<string[]>(`/evidence?source=statement&id=${a.request_id}`);
+      if (bank.includes(a.request_id) && !bank.includes('reversed:' + a.request_id))
+        throw new Error('Money is still debited for that booking. Get it back before buying again.');
+    }
     db.prepare('UPDATE actions SET status=?, note=? WHERE id=?')
       .run(result === 'found' ? 'confirmed' : 'failed', 'Resolved by traveller: ' + result, a.id);
     if (result === 'found') {
@@ -168,7 +174,7 @@ const routes: Record<string, RouteHandler> = {
   },
 
   'POST /api/actions/retry': async (_b, sid) => {
-    db.prepare("UPDATE actions SET status='pending', checks=0, attempts=1 WHERE status='needs_human' AND id LIKE ?")
+    db.prepare("UPDATE actions SET status='pending', checks=0, attempts=3 WHERE status='needs_human' AND id LIKE ?")
       .run(sid + ':%');
   },
 
@@ -184,7 +190,7 @@ const withCard = (s: Awaited<ReturnType<typeof state>>) => ({
   card: s.searched ? actionCard({ risk: s.risk, delay: s.delay, fare: s.trip.train.fare, quote: s.refundQuote, options: s.options }) : null,
 });
 
-http.createServer(async (req, res) => {
+const server = http.createServer(async (req, res) => {
   try {
     const url = new URL(req.url ?? '/', 'http://x');
     let sid = /(?:^|; )sid=([0-9a-f]{32})/.exec(req.headers.cookie ?? '')?.[1];
@@ -218,4 +224,5 @@ http.createServer(async (req, res) => {
     res.writeHead(400);
     res.end(JSON.stringify({ error: e instanceof Error ? e.message : 'Error' }));
   }
-}).listen(process.env.PORT || 3000);
+});
+if (!process.env.CHAOS) server.listen(process.env.PORT || 3000);

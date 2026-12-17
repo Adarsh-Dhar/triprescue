@@ -15,6 +15,10 @@ interface Train {
 }
 
 const reversed = new Set<string>();
+const charges: string[] = []; // every time money is taken for a train booking
+const charge = (id: string, kind: string) => {
+  if (kind === 'book' && (process.env.NO_DEDUPE || !charges.includes(id))) charges.push(id);
+};
 const debitsOnly = new Map<string, Record<string, unknown>>(); // money taken, no ticket
 let bookings: Record<string, Booking> = {};
 let faults: Record<string, Record<string, number>> = {};
@@ -25,7 +29,7 @@ const trains: Train[] = [
   { code: '12986 Double Decker (mock)', depart: '2027-01-10T23:30:00+05:30', fare: 700, soldOut: true },
 ];
 
-http.createServer(async (req, res) => {
+export const handler = (async (req: http.IncomingMessage, res: http.ServerResponse) => {
   let body = '';
   for await (const c of req) body += c;
   const d = (body ? JSON.parse(body) : {}) as Record<string, any>;
@@ -44,7 +48,7 @@ http.createServer(async (req, res) => {
     return send({});
   }
   if (url.pathname === '/event') {
-    for (const [id, b] of debitsOnly) if (id.startsWith(sid + '_')) {
+    for (const [id, b] of debitsOnly) if (id.startsWith(sid + '_') && !reversed.has(id)) { // assumption: no ticket after money is returned
       if (d.type === 'ticket') bookings[id] = { ...b, boughtAt: new Date().toISOString() } as any;
       else reversed.add(id);
     }
@@ -55,6 +59,7 @@ http.createServer(async (req, res) => {
     for (const id in bookings) if (id.startsWith(sid + '_')) delete bookings[id];
     for (const id of debitsOnly.keys()) if (id.startsWith(sid + '_')) debitsOnly.delete(id);
     delete faults[sid];
+    for (let i = charges.length - 1; i >= 0; i--) if (charges[i]!.startsWith(sid + '_')) charges.splice(i, 1);
     return send({});
   }
   if (url.pathname === '/evidence') {
@@ -90,10 +95,13 @@ http.createServer(async (req, res) => {
   // for that ID drops too, so the ledger exhausts attempts and asks a human.
   if (f.debitOnly || debitsOnly.has(d.id)) {
     f.debitOnly = 0;
+    charge(d.id, d.kind);
     debitsOnly.set(d.id, { id: d.id, kind: d.kind, ...d.payload });
     return req.socket.destroy();
   }
-  bookings[d.id] ??= { id: d.id, kind: d.kind, ...d.payload, boughtAt: new Date().toISOString() };
+  charge(d.id, d.kind);
+  const key = process.env.NO_DEDUPE && bookings[d.id] ? `${d.id}#${charges.length}` : d.id;
+  bookings[key] ??= { id: d.id, kind: d.kind, ...d.payload, boughtAt: new Date().toISOString() };
   if (f.timeout) {
     f.timeout = 0;
     return req.socket.destroy(); // booked, reply lost
@@ -101,4 +109,9 @@ http.createServer(async (req, res) => {
   const crash = f.crash;
   f.crash = 0;
   send({ crash });
-}).listen(4001, '127.0.0.1');
+});
+export const snapshot = (sid: string) => ({
+  bookings: Object.entries(bookings).filter(([k]) => k.startsWith(sid + '_')).map(([, b]) => b),
+  charges: charges.filter(k => k.startsWith(sid + '_') && !reversed.has(k)), // money still held
+});
+if (!process.env.CHAOS) http.createServer(handler).listen(4001, '127.0.0.1');

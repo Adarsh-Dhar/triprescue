@@ -12,6 +12,7 @@ const read = async (text) => {
     cache.set(text, t);
     return t;
 };
+export const deps = { read, crash: () => process.exit(1) };
 const api = {
     askHuman: (payload) => {
         const d = JSON.parse(payload).departs;
@@ -20,16 +21,17 @@ const api = {
     investigate: async (id) => {
         const p = JSON.parse(actions().find(a => a.request_id === id)?.payload ?? '{}');
         const expected = { train: String(p.code).split(' ')[0], date: p.date, passengers: p.passengers ?? (p.passenger ? [p.passenger] : []), fare: p.fare, since: p.approvedAt };
-        const r = await investigate(id, expected, s => provider(`/evidence?source=${s}&id=${id}`), read);
+        const r = await investigate(id, expected, s => provider(`/evidence?source=${s}&id=${id}`), deps.read);
         const key = id.split('_')[0] + ':trace';
         set(key, r.trace);
         return r.verdict;
     },
+    debited: async (id) => (await provider(`/evidence?source=statement&id=${id}`)).includes(id),
     lookup: async (id) => (await provider(`/lookup?id=${id}`)).found,
     call: async (kind, payload, id) => {
         const r = await provider('/act', { kind, payload: JSON.parse(payload), id });
         if (r.crash)
-            process.exit(1); // injected crash: booked, but ledger not yet updated
+            deps.crash(); // injected crash: booked, but ledger not yet updated
     },
 };
 const save = (a, patch) => {
@@ -56,7 +58,7 @@ const save = (a, patch) => {
 };
 // Wait longer between checks so a late email can arrive.
 const waitUntil = new Map();
-while (true) {
+export async function tick() {
     for (const a of actions().filter(a => a.status === 'pending')) {
         if (Date.now() < (waitUntil.get(a.id) ?? 0))
             continue;
@@ -88,5 +90,8 @@ while (true) {
             console.error(e);
         }
     }
+}
+while (!process.env.CHAOS) {
+    await tick();
     await new Promise(r => setTimeout(r, 2500));
 }
