@@ -1,3 +1,4 @@
+import { disagreements } from './crosscheck.js';
 // Runs only when the outcome is unknown. AI reads messy messages; plain code decides.
 export const SOURCES = ['listing', 'inbox', 'statement'];
 // Sender names can be faked too. This only raises the bar.
@@ -5,8 +6,8 @@ const TRUSTED = new Set(['IRCTC-mock']);
 // Returns the fields that do NOT match. Empty means this message fits the pending booking.
 export function mismatches(t, text, e) {
     const bad = [];
-    if (!t.pnr || !text.includes(t.pnr))
-        bad.push('pnr'); // AI output must be present in the message
+    if (!/^\d{10}$/.test(t.pnr) || !text.includes(t.pnr))
+        bad.push('pnr'); // AI output must be a full PNR present in the message
     if (String(t.train) !== e.train || !text.includes(e.train))
         bad.push('train');
     if (t.date !== e.date)
@@ -48,6 +49,12 @@ export async function investigate(id, expected, fetch, read, choose = async (lef
                         continue;
                     }
                     tickets.push([text, t]);
+                    const doubts = disagreements(t, text, expected);
+                    if (doubts.length) {
+                        unreadable = true;
+                        trace.push(`message ${i + 1}: code cannot back up ${doubts.join(', ')}`);
+                        continue;
+                    }
                     const bad = mismatches(t, text, expected).filter(x => x !== 'status');
                     trace.push(`message ${i + 1} (${t.status}): ${bad.length ? 'differs on ' + bad.join(', ') : 'details match, PNR ' + t.pnr}`);
                     if (!bad.length)
@@ -55,7 +62,7 @@ export async function investigate(id, expected, fetch, read, choose = async (lef
                 }
                 // Status comes from the newest message about that PNR, by received time.
                 const live = [...matched].filter(p => tickets.filter(([text]) => text.includes(p)).at(-1)?.[1].status === 'confirmed');
-                const seen = new Set(mail.filter(m => m.text.includes(expected.train)).flatMap(m => m.text.match(/\b\d{10}\b/g) ?? []));
+                const seen = new Set(mail.filter(m => m.text.includes(expected.train)).flatMap(m => [...m.text.matchAll(/\bpnr\b[^\d]{0,12}(\d{10})/gi)].map(x => x[1])));
                 if (matched.size && !live.length)
                     trace.push('inbox: latest status is not confirmed');
                 if (seen.size > 1)
