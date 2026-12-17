@@ -20,6 +20,10 @@ li{margin:.4rem 0}.confirmed{color:#188038}.pending{color:#b06000}.failed,.needs
 <h2>Action ledger</h2><ul id="ledger"></ul><p id="summary"></p>
 <button onclick="post('/actions/retry',{})">Check stuck actions again</button><button onclick="post('/refund/received',{})">Mark refund received</button>
 <details id="tickets"><summary>Use your own tickets</summary><textarea id="text" rows="5" placeholder="Paste flight and train ticket text"></textarea><button onclick="post('/trips/parse',{text:text.value})">Read tickets</button></details>
+<button onclick="post('/events',{type:'ticket'})">Late ticket arrives</button>
+<button onclick="post('/events',{type:'reversal'})">Debit reversed</button>
+<button onclick="post('/actions/resolve',{result:'found'})">I found my ticket</button>
+<button onclick="post('/actions/resolve',{result:'not_found'})">No ticket exists</button>
 <h2>Investigation</h2><ul id="trace"></ul>
 <p id="error" role="alert"></p>
 <script>

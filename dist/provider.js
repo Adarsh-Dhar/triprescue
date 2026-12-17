@@ -1,6 +1,7 @@
 // SIMULATED train and payment provider. Say so in the demo.
 import http from 'node:http';
-const debitsOnly = new Set(); // money taken, no ticket
+const reversed = new Set();
+const debitsOnly = new Map(); // money taken, no ticket
 let bookings = {};
 let faults = {};
 const trains = [
@@ -28,11 +29,24 @@ http.createServer(async (req, res) => {
         f[d.type] = { lookupDown: 3, listDown: 3, lateEmail: 1 }[d.type] ?? 1;
         return send({});
     }
+    if (url.pathname === '/event') {
+        for (const [id, b] of debitsOnly)
+            if (id.startsWith(sid + '_')) {
+                if (d.type === 'ticket')
+                    bookings[id] = { ...b, boughtAt: new Date().toISOString() };
+                else
+                    reversed.add(id);
+            }
+        return send({});
+    }
     if (url.pathname === '/reset') {
+        for (const id of reversed)
+            if (id.startsWith(sid + '_'))
+                reversed.delete(id);
         for (const id in bookings)
             if (id.startsWith(sid + '_'))
                 delete bookings[id];
-        for (const id of debitsOnly)
+        for (const id of debitsOnly.keys())
             if (id.startsWith(sid + '_'))
                 debitsOnly.delete(id);
         delete faults[sid];
@@ -54,11 +68,13 @@ http.createServer(async (req, res) => {
             return send(ids.filter(k => bookings[k].kind === 'book').map(k => {
                 const b = bookings[k];
                 const pnr = '8' + String(parseInt(k.slice(-8), 16)).padStart(9, '0').slice(-9);
-                return `IRCTC e-ticket. PNR ${pnr}, train ${b.code.split(' ')[0]}, journey ${b.date}, passenger ${b.passenger}, fare Rs ${b.fare}, booked ${b.boughtAt}`;
+                const text = `IRCTC e-ticket CONFIRMED. PNR ${pnr}, train ${b.code.split(' ')[0]}, journey ${b.date}, passenger ${b.passenger}, fare Rs ${b.fare}, booked ${b.boughtAt}`;
+                return { sender: 'IRCTC-mock', receivedAt: b.boughtAt, text };
             }));
         }
         return send(source === 'statement'
-            ? [...ids, ...[...debitsOnly].filter(k => k.startsWith(sid + '_'))]
+            ? [...ids, ...[...debitsOnly.keys()].filter(k => k.startsWith(sid + '_')),
+                ...[...reversed].filter(k => k.startsWith(sid + '_')).map(k => 'reversed:' + k)]
             : ids);
     }
     if (url.pathname === '/lookup') {
@@ -74,7 +90,7 @@ http.createServer(async (req, res) => {
     // for that ID drops too, so the ledger exhausts attempts and asks a human.
     if (f.debitOnly || debitsOnly.has(d.id)) {
         f.debitOnly = 0;
-        debitsOnly.add(d.id);
+        debitsOnly.set(d.id, { id: d.id, kind: d.kind, ...d.payload });
         return req.socket.destroy();
     }
     bookings[d.id] ??= { id: d.id, kind: d.kind, ...d.payload, boughtAt: new Date().toISOString() };

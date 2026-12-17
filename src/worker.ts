@@ -1,16 +1,28 @@
 import { investigate } from './investigator.js';
-import { chooseSource, readTicket } from './gemini.js';
-import { db, get, set, actions, add, type ActionRow } from './db.js';
+import { readTicket } from './gemini.js';
+import { db, set, actions, add, type ActionRow } from './db.js';
+import { plan } from './deadline.js';
 import { execute } from './recovery.js';
 import { provider } from './api.js';
 
+// Cache successful reads so repeat checks do not burn Gemini quota.
+const cache = new Map<string, Awaited<ReturnType<typeof readTicket>>>();
+const read = async (text: string) => {
+  const t = cache.get(text) ?? await readTicket(text);
+  cache.set(text, t);
+  return t;
+};
 const api = {
+  askHuman: (payload: string) => {
+    const d = JSON.parse(payload).departs;
+    return d ? plan(d).askHuman : undefined;
+  },
   investigate: async (id: string) => {
     const p = JSON.parse(actions().find(a => a.request_id === id)?.payload ?? '{}');
     const expected = { train: String(p.code).split(' ')[0]!, date: p.date, passenger: p.passenger, fare: p.fare, since: p.approvedAt };
-    const r = await investigate(id, expected, s => provider<string[]>(`/evidence?source=${s}&id=${id}`), readTicket, chooseSource);
+    const r = await investigate(id, expected, s => provider<string[]>(`/evidence?source=${s}&id=${id}`), read);
     const key = id.split('_')[0] + ':trace';
-    set(key, [...get<string[]>(key, []), ...r.trace].slice(-12));
+    set(key, r.trace);
     return r.verdict;
   },
   lookup: async (id: string) => (await provider<{ found: unknown }>(`/lookup?id=${id}`)).found,
@@ -40,7 +52,25 @@ while (true) {
     if (Date.now() < (waitUntil.get(a.id) ?? 0)) continue;
     const before = a.checks;
     await execute(a, api, save).catch(e => console.error(e));
-    if (a.checks > before) waitUntil.set(a.id, Date.now() + 15000 * a.checks);
+    if (a.checks > before) {
+      const d = JSON.parse(a.payload).departs;
+      waitUntil.set(a.id, Date.now() + (d ? plan(d).waitMs : 15000));
+    }
+  }
+  // Keep watching stuck bookings until departure. This path never books anything.
+  for (const a of actions().filter(a => a.status === 'needs_human' && a.id.endsWith(':book'))) {
+    const d = JSON.parse(a.payload).departs;
+    if (!d || plan(d).left <= 0 || Date.now() < (waitUntil.get(a.id) ?? 0)) continue;
+    waitUntil.set(a.id, Date.now() + 15000);
+    try {
+      if ((await api.investigate(a.request_id)) === 'booked') {
+        save(a, { status: 'confirmed', note: 'Ticket found later. Stop chasing the debit' });
+        continue;
+      }
+      const bank = await provider<string[]>(`/evidence?source=statement&id=${a.request_id}`);
+      if (bank.includes('reversed:' + a.request_id)) save(a, { note: 'Money returned. Booking still unproven' });
+      else if (bank.includes(a.request_id)) save(a, { note: 'Debited, no ticket proven. Check now and chase the refund' });
+    } catch (e) { console.error(e); }
   }
   await new Promise(r => setTimeout(r, 2500));
 }

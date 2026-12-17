@@ -1,5 +1,5 @@
 import http from 'node:http';
-import { readFileSync } from 'node:fs';
+import { readFileSync, mkdirSync, writeFileSync } from 'node:fs';
 import { db, get, set, actions, add, type ActionRow } from './db.js';
 import { provider } from './api.js';
 import { rank, parse, type Trip, type TrainOption } from './gemini.js';
@@ -114,12 +114,39 @@ const routes: Record<string, RouteHandler> = {
     if (!s.risk || !o) throw new Error('Option not available');
     db.prepare("DELETE FROM actions WHERE id=? AND status='failed'").run(sid + ':book');
     // CONFUSED: passenger is a fixed sample name. Take it from the parsed ticket in a real version.
-    add(sid + ':book', 'book', { code: o.code, fare: o.fare, oldFare: s.trip.train.fare,
+    // CONFUSED: sample trains are in 2027, so the demo pretends departure is 61 minutes away.
+    // A real version uses o.depart.
+    const departs = new Date(Date.now() + Number(process.env.DEMO_MINUTES_LEFT || 61) * 60000).toISOString();
+    add(sid + ':book', 'book', { departs, code: o.code, fare: o.fare, oldFare: s.trip.train.fare,
       date: o.depart.slice(0, 10), passenger: 'TEST TRAVELLER', approvedAt: new Date().toISOString() });
   },
 
   'POST /api/chaos': async ({ type }, sid) => {
     await provider('/fault', { type, sid });
+  },
+
+  'POST /api/events': async ({ type }, sid) => {
+    await provider('/event', { type, sid });
+  },
+
+  // A human's answer becomes a test case. It never changes the rules by itself.
+  'POST /api/actions/resolve': async ({ result }, sid) => {
+    const a = actions(sid).find(a => a.kind === 'book' && a.status === 'needs_human');
+    if (!a || (result !== 'found' && result !== 'not_found')) throw new Error('Nothing to resolve');
+    const p = JSON.parse(a.payload);
+    const inbox = await provider<{ text: string }[]>(`/evidence?source=inbox&id=${a.request_id}`);
+    const fake = new Map<string, string>(); // mask PNRs, keeping distinct ones distinct
+    const mask = (t: string) => t.replace(/\b\d{10}\b/g, x => fake.get(x) ?? fake.set(x, String(9000000000 + fake.size)).get(x)!);
+    mkdirSync('cases', { recursive: true });
+    writeFileSync(`cases/${Date.now()}.json`, JSON.stringify({
+      expected: { train: String(p.code).split(' ')[0], date: p.date, passenger: p.passenger, fare: p.fare, since: p.approvedAt },
+      inbox: inbox.map(m => ({ ...m, text: mask(m.text) })),
+      trace: get<string[]>(sid + ':trace', []).map(mask),
+      answer: result,
+    }, null, 2));
+    db.prepare('UPDATE actions SET status=?, note=? WHERE id=?')
+      .run(result === 'found' ? 'confirmed' : 'failed', 'Resolved by traveller: ' + result, a.id);
+    if (result === 'found') add(sid + ':refund', 'refund', { code: 'Old ticket refund', amount: p.oldFare * 0.6 });
   },
 
   'POST /api/actions/retry': async (_b, sid) => {

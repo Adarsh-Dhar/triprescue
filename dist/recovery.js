@@ -8,7 +8,7 @@ export async function execute(a, api, save) {
             if ((await api.investigate?.(a.request_id).catch(() => 'unsure')) === 'booked')
                 return save(a, { status: 'confirmed', note: 'Proven by investigator, not repeated' });
             a.checks++;
-            return save(a, { checks: a.checks, status: a.checks >= 3 ? 'needs_human' : 'pending', note: 'Cannot verify with provider' });
+            return save(a, { checks: a.checks, status: (api.askHuman?.(a.payload) ?? a.checks >= 3) ? 'needs_human' : 'pending', note: 'Cannot verify with provider' });
         }
         if (found)
             return save(a, { status: 'confirmed', note: 'Verified by lookup, not repeated' });

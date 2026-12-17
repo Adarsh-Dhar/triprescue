@@ -2,7 +2,10 @@
 export const SOURCES = ['listing', 'inbox', 'statement'] as const;
 export type Source = (typeof SOURCES)[number];
 export interface Expected { train: string; date: string; passenger: string; fare: number; since: string }
-export interface Ticket { pnr: string; train: string; date: string; passenger: string; fare: number; boughtAt: string }
+export interface Ticket { pnr: string; train: string; date: string; passenger: string; fare: number; boughtAt: string; status: 'confirmed' | 'waitlisted' | 'cancelled' | 'unknown' }
+export interface Message { sender: string; receivedAt: string; text: string }
+// Sender names can be faked too. This only raises the bar.
+const TRUSTED = new Set(['IRCTC-mock']);
 export type Read = (message: string) => Promise<Ticket | null>;
 
 // Returns the fields that do NOT match. Empty means this message fits the pending booking.
@@ -14,13 +17,14 @@ export function mismatches(t: Ticket, text: string, e: Expected): string[] {
   if (String(t.passenger).trim().toUpperCase() !== e.passenger.toUpperCase()) bad.push('passenger');
   if (Number(t.fare) !== e.fare) bad.push('fare');
   if (!(Date.parse(t.boughtAt) >= Date.parse(e.since) - 60000)) bad.push('purchase time');
+  if (t.status !== 'confirmed') bad.push('status');
   return bad;
 }
 
 export async function investigate(
   id: string,
   expected: Expected,
-  fetch: (s: Source) => Promise<string[]>,
+  fetch: (s: Source) => Promise<(string | Message)[]>,
   read: Read,
   choose: (left: Source[], trace: string[]) => Promise<Source> = async left => left[0]!,
 ): Promise<{ verdict: 'booked' | 'unsure'; trace: string[] }> {
@@ -33,19 +37,27 @@ export async function investigate(
       const items = await fetch(s);
       let hit = false;
       if (s === 'inbox') {
-        const pnrs = new Set<string>();
+        const all = items as Message[];
+        for (const m of all.filter(m => !TRUSTED.has(m.sender))) trace.push(`hint only: unverified message from ${m.sender}`);
+        const mail = all.filter(m => TRUSTED.has(m.sender)).sort((x, y) => Date.parse(x.receivedAt) - Date.parse(y.receivedAt));
+        const matched = new Set<string>();
+        const tickets: [string, Ticket][] = [];
         let unreadable = false;
-        for (const [i, text] of items.entries()) {
+        for (const [i, { text }] of mail.entries()) {
           let t = await read(text).catch(() => null);
-          if (!t) t = await read(text).catch(() => null); // retry once: a missed message could hide a second ticket
+          if (!t) t = await read(text).catch(() => null);
           if (!t) { unreadable = true; trace.push(`message ${i + 1}: could not read`); continue; }
-          const bad = mismatches(t, text, expected);
-          trace.push(`message ${i + 1}: ${bad.length ? 'differs on ' + bad.join(', ') : 'all fields match, PNR ' + t.pnr}`);
-          if (!bad.length) pnrs.add(t.pnr);
+          tickets.push([text, t]);
+          const bad = mismatches(t, text, expected).filter(x => x !== 'status');
+          trace.push(`message ${i + 1} (${t.status}): ${bad.length ? 'differs on ' + bad.join(', ') : 'details match, PNR ' + t.pnr}`);
+          if (!bad.length) matched.add(t.pnr);
         }
-        hit = pnrs.size === 1 && !unreadable; // an unread message may be another matching ticket
-        if (pnrs.size > 1) trace.push('inbox: several matching tickets, cannot choose');
-        if (unreadable && pnrs.size === 1) trace.push('inbox: a message could not be read, cannot be sure it is unique');
+        // Status comes from the newest message about that PNR, by received time.
+        const live = [...matched].filter(p => tickets.filter(([text]) => text.includes(p)).at(-1)?.[1].status === 'confirmed');
+        const seen = new Set(mail.filter(m => m.text.includes(expected.train)).flatMap(m => m.text.match(/\b\d{10}\b/g) ?? []));
+        if (matched.size && !live.length) trace.push('inbox: latest status is not confirmed');
+        if (seen.size > 1) trace.push('inbox: more than one PNR for this train');
+        hit = live.length === 1 && seen.size <= 1 && !unreadable;
       } else {
         hit = items.includes(id);
         trace.push(`${s}: ${hit ? 'found this request ID' : 'no match'}`);

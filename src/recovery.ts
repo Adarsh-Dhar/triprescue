@@ -12,6 +12,7 @@ export interface ActionLike {
 export interface RecoveryApi {
   lookup(id: string): Promise<unknown>;
   call(kind: string, payload: string, id: string): Promise<void>;
+  askHuman?(payload: string): boolean | undefined;
   investigate?(id: string): Promise<'booked' | 'unsure'>;
 }
 
@@ -26,7 +27,7 @@ export async function execute<A extends ActionLike>(a: A, api: RecoveryApi, save
       if ((await api.investigate?.(a.request_id).catch(() => 'unsure')) === 'booked')
         return save(a, { status: 'confirmed', note: 'Proven by investigator, not repeated' });
       a.checks++;
-      return save(a, { checks: a.checks, status: a.checks >= 3 ? 'needs_human' : 'pending', note: 'Cannot verify with provider' });
+      return save(a, { checks: a.checks, status: (api.askHuman?.(a.payload) ?? a.checks >= 3) ? 'needs_human' : 'pending', note: 'Cannot verify with provider' });
     }
     if (found) return save(a, { status: 'confirmed', note: 'Verified by lookup, not repeated' });
     if (a.attempts >= 3) return save(a, { status: 'needs_human', note: 'Still not found after 3 attempts' });
