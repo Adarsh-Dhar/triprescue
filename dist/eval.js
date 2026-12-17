@@ -27,6 +27,7 @@ for (let run = 1; run <= (worst ? 1 : runs); run++) {
             }
             catch (err) {
                 errors++;
+                console.error(err instanceof Error ? err.message : err);
                 throw err;
             }
         };

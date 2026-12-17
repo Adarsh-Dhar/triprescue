@@ -3,6 +3,7 @@ import { readFileSync, mkdirSync, writeFileSync } from 'node:fs';
 import { db, get, set, actions, add, type ActionRow } from './db.js';
 import { provider } from './api.js';
 import { rank, parse, type Trip, type TrainOption } from './gemini.js';
+import { trainRefund, type Money } from './rules.js';
 
 const sample: Trip = {
   flight: { code: '6E 2045 (sample)', from: 'Bhubaneswar', to: 'Delhi', arrive: '2027-01-10T15:00:00+05:30' },
@@ -24,6 +25,7 @@ interface State {
   trace: string[];
   bookings: unknown[];
   refund: 'received' | 'requested' | 'expected';
+  refundQuote: Money; // what cancelling the held ticket recovers right now, per Indian rules
 }
 
 const state = async (sid: string): Promise<State> => {
@@ -46,6 +48,7 @@ const state = async (sid: string): Promise<State> => {
       : mine.find(a => a.kind === 'refund')?.status === 'confirmed'
         ? 'requested'
         : 'expected',
+    refundQuote: trainRefund({ fare: trip.train.fare, departure: trip.train.depart }),
   };
 };
 
@@ -103,7 +106,9 @@ const routes: Record<string, RouteHandler> = {
     const s = await state(sid);
     const trains = await provider<TrainOption[]>('/trains');
     const ok = trains.filter(t => !t.soldOut && (Date.parse(t.depart) - s.eta) / 60000 >= TRANSFER && t.fare - s.trip.train.fare <= BUDGET && t.fare <= MAX_FARE);
-    set(sid + ':options', s.risk ? await rank(ok) : []);
+    const ranked = s.risk ? await rank(ok) : [];
+    // True cost: new fare minus what the held ticket really refunds under Indian rules.
+    set(sid + ':options', ranked.map(o => ({ ...o, netCost: o.fare - s.refundQuote.amount })));
     set(sid + ':searched', true);
   },
 
@@ -118,6 +123,7 @@ const routes: Record<string, RouteHandler> = {
     // A real version uses o.depart.
     const departs = new Date(Date.now() + Number(process.env.DEMO_MINUTES_LEFT || 61) * 60000).toISOString();
     add(sid + ':book', 'book', { departs, code: o.code, fare: o.fare, oldFare: s.trip.train.fare,
+      oldDeparts: s.trip.train.depart, oldClass: 'SL',
       date: o.depart.slice(0, 10), passenger: 'TEST TRAVELLER', approvedAt: new Date().toISOString() });
   },
 
@@ -146,7 +152,10 @@ const routes: Record<string, RouteHandler> = {
     }, null, 2));
     db.prepare('UPDATE actions SET status=?, note=? WHERE id=?')
       .run(result === 'found' ? 'confirmed' : 'failed', 'Resolved by traveller: ' + result, a.id);
-    if (result === 'found') add(sid + ':refund', 'refund', { code: 'Old ticket refund', amount: p.oldFare * 0.6 });
+    if (result === 'found') {
+      const quote = trainRefund({ fare: p.oldFare, departure: p.oldDeparts ?? p.departs, travelClass: p.oldClass ?? 'SL' });
+      add(sid + ':refund', 'refund', { code: 'Old ticket refund', amount: quote.amount, rule: quote.label });
+    }
   },
 
   'POST /api/actions/retry': async (_b, sid) => {

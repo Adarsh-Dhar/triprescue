@@ -12,6 +12,7 @@ export interface TrainOption {
   fare: number;
   soldOut?: boolean;
   reason?: string;
+  netCost?: number; // fare minus what the old ticket really refunds
 }
 
 async function ask(prompt: string): Promise<any> {

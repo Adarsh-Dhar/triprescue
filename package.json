@@ -8,7 +8,8 @@
     "dev": "tsx watch src/start.ts",
     "bench": "tsx src/bench.ts",
     "eval": "tsx src/eval.ts",
-    "bench:investigate": "tsx src/bench-investigator.ts"
+    "bench:investigate": "tsx src/bench-investigator.ts",
+    "test:rules": "node --import tsx --test src/rules.test.ts"
   },
   "dependencies": {
     "@google/genai": "^2"

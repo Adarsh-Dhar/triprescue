@@ -1,6 +1,7 @@
 import { investigate } from './investigator.js';
 import { readTicket } from './gemini.js';
-import { db, set, actions, add } from './db.js';
+import { db, get, set, actions, add } from './db.js';
+import { trainRefund } from './rules.js';
 import { plan } from './deadline.js';
 import { execute } from './recovery.js';
 import { provider } from './api.js';
@@ -33,12 +34,21 @@ const api = {
 };
 const save = (a, patch) => {
     // Queue the refund BEFORE marking the booking done, so a crash between cannot lose it.
-    // CONFUSED: refund amount is a made-up 60% of the old fare. Real rules vary.
-    if (a.id.endsWith(':book') && patch.status === 'confirmed')
+    // The amount comes from Indian cancellation rules, not a flat percentage.
+    if (a.id.endsWith(':book') && patch.status === 'confirmed') {
+        const p = JSON.parse(a.payload);
+        const trip = get(a.id.split(':')[0] + ':trip', undefined);
+        const quote = trainRefund({
+            fare: p.oldFare ?? trip?.train.fare ?? 0,
+            departure: p.oldDeparts ?? trip?.train.depart ?? p.departs,
+            travelClass: p.oldClass ?? 'SL',
+        });
         add(a.id.replace(':book', ':refund'), 'refund', {
             code: 'Old ticket refund',
-            amount: JSON.parse(a.payload).oldFare * 0.6,
+            amount: quote.amount,
+            rule: quote.label,
         });
+    }
     for (const [k, v] of Object.entries(patch))
         db.prepare(`UPDATE actions SET ${k}=? WHERE id=?`).run(v, a.id);
 };
