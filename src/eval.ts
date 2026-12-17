@@ -20,7 +20,7 @@ for (let run = 1; run <= (worst ? 1 : runs); run++) {
     const text = raw.replace(/\{(\w)\}/g, (_, k) => fill[k]!);
     const read: Read = worst ? lie : async m => {
       await new Promise(r => setTimeout(r, Number(process.env.EVAL_DELAY_MS || 1000))); // rate limits
-      try { return await readTicket(m); } catch (err) { errors++; throw err; }
+      try { return await readTicket(m); } catch (err) { errors++; console.error(err instanceof Error ? err.message : err); throw err; }
     };
     const r = await investigate('req', e, async s => {
       if (s === 'listing') throw new Error('down');

@@ -48,5 +48,6 @@
 ["empty", "unsure", ""],
 ["noise", "unsure", "Your food order for {w} is confirmed. Rs 900"],
 ["return leg", "unsure", "{p} CNF 12915 10-01-2027 {w} {f} {b}"],
-["next year", "unsure", "{p} CNF {t} 10-01-2028 {w} {f} {b}"]
+["next year", "unsure", "{p} CNF {t} 10-01-2028 {w} {f} {b}"],
+["bare second pnr", "unsure", "{p} CNF {t} 10-01-2027 {w} {f} {b}. Also 8499999999"]
 ]

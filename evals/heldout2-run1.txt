@@ -1,0 +1,10 @@
+
+> eval
+> tsx src/eval.ts --file=evals/heldout2.json
+
+run 1: {
+  messages: 35,
+  falseBooked: [],
+  missed: [ 'waitlist now cnf', 'mobile labelled' ],
+  apiErrors: 0
+}

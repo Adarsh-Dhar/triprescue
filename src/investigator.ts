@@ -62,10 +62,10 @@ export async function investigate(
         }
         // Status comes from the newest message about that PNR, by received time.
         const live = [...matched].filter(p => tickets.filter(([text]) => text.includes(p)).at(-1)?.[1].status === 'confirmed');
-        // PNR-shaped numbers only count near booking words, so phone numbers and IDs don't.
+        // Any 10-digit number may be a second PNR, unless it is clearly labelled as a phone number.
         const seen = new Set(mail.filter(m => m.text.includes(expected.train)).flatMap(m =>
           [...m.text.matchAll(/\b\d{10}\b/g)].filter(x =>
-            /pnr|book|ticket|cnf|confirm|waitlist|\bwl\b|rac/i.test(m.text.slice(Math.max(0, x.index! - 20), x.index)))
+            !/(help(line)?|call|phone|mobile|mob|contact|ph|\+91)\W{0,4}$/i.test(m.text.slice(0, x.index)))
             .map(x => x[0])));
         if (matched.size && !live.length) trace.push('inbox: latest status is not confirmed');
         if (seen.size > 1) trace.push('inbox: more than one PNR for this train');
