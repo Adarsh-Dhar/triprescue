@@ -17,7 +17,12 @@ export function mismatches(t: Ticket, text: string, e: Expected): string[] {
   if (t.date !== e.date) bad.push('date');
   if (String(t.passenger).trim().toUpperCase() !== e.passenger.toUpperCase()) bad.push('passenger');
   if (Number(t.fare) !== e.fare) bad.push('fare');
-  if (!(Date.parse(t.boughtAt) >= Date.parse(e.since) - 60000)) bad.push('purchase time');
+  // Purchase on the attempt day counts even without a time; older days never do.
+  const bought = t.boughtAt;
+  const fresh = bought && (/^\d{4}-\d{2}-\d{2}/.test(bought)
+    ? bought.slice(0, 10) >= e.since.slice(0, 10)
+    : Date.parse(bought) >= Date.parse(e.since) - 60000);
+  if (!fresh) bad.push('purchase time');
   if (t.status !== 'confirmed') bad.push('status');
   return bad;
 }
@@ -57,7 +62,11 @@ export async function investigate(
         }
         // Status comes from the newest message about that PNR, by received time.
         const live = [...matched].filter(p => tickets.filter(([text]) => text.includes(p)).at(-1)?.[1].status === 'confirmed');
-        const seen = new Set(mail.filter(m => m.text.includes(expected.train)).flatMap(m => [...m.text.matchAll(/\bpnr\b[^\d]{0,12}(\d{10})/gi)].map(x => x[1]!)));
+        // PNR-shaped numbers only count near booking words, so phone numbers and IDs don't.
+        const seen = new Set(mail.filter(m => m.text.includes(expected.train)).flatMap(m =>
+          [...m.text.matchAll(/\b\d{10}\b/g)].filter(x =>
+            /pnr|book|ticket|cnf|confirm|waitlist|\bwl\b|rac/i.test(m.text.slice(Math.max(0, x.index! - 20), x.index)))
+            .map(x => x[0])));
         if (matched.size && !live.length) trace.push('inbox: latest status is not confirmed');
         if (seen.size > 1) trace.push('inbox: more than one PNR for this train');
         hit = live.length === 1 && seen.size <= 1 && !unreadable;

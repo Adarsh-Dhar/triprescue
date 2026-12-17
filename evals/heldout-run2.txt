@@ -1,0 +1,10 @@
+
+> eval
+> tsx src/eval.ts --file=evals/heldout.json
+
+run 1: {
+  messages: 34,
+  falseBooked: [],
+  missed: [ 'chart cnf', 'sms cryptic', 'alternate acct', 'agent pnr' ],
+  apiErrors: 6
+}

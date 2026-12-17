@@ -29,7 +29,11 @@ export function boughtOn(text: string): string | null {
 export function status(text: string): Ticket['status'] {
   text = text.replace(/\bbooked (on )?\d[\d\/.-]*/gi, ''); // a purchase stamp is not a status
   if (/cancel(?!lation insurance)|canx|refund (initiated|processed)/i.test(text)) return 'cancelled';
-  if (/\bWL\b|WL ?\d|wait[ -]?list|\bRAC\b|not (yet )?(been )?(confirmed|booked)|(confirm|book) nahi|failed|pending/i.test(text)) return 'waitlisted';
+  if (/not (yet )?(been )?(confirmed|booked)|(confirm|book) nahi|still (waitlisted|wl|rac|pending)/i.test(text)) return 'waitlisted';
+  // A waitlist/RAC that upgraded to CNF is confirmed; "WL confirmed" alone is not.
+  if (/\b(?:wl|wait[ -]?list|rac)\b[^.\n]{0,60}(?:\bcnf\b|upgrad)/i.test(text)) return 'confirmed';
+  if (/\bWL\b|WL ?\d|wait[ -]?list|\bRAC\b|failed|pending/i.test(text)) return 'waitlisted';
+  if (/not a ticket|notification only|not a confirmation/i.test(text)) return 'unknown';
   return /\bCNF\b|confirm|booked|book ho/i.test(text) ? 'confirmed' : 'unknown';
 }
 
@@ -40,7 +44,7 @@ export function disagreements(t: Ticket, text: string, e: Expected): string[] {
   if (t.date && !found.includes(t.date) && !found.includes(t.date.slice(5))) bad.push('date');
   if (t.status === 'confirmed') {
     if (!text.toUpperCase().includes(e.passenger.toUpperCase())) bad.push('passenger');
-    if (!new RegExp(`\\b${e.fare}\\b`).test(text.replace(/,/g, ''))) bad.push('fare');
+    if (!new RegExp(`(?<!\\d)${e.fare}(?!\\d)`).test(text.replace(/,/g, ''))) bad.push('fare');
     const bought = boughtOn(text);
     if (bought && t.boughtAt && bought !== t.boughtAt.slice(0, 10)) bad.push('purchase date');
   }

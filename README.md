@@ -29,6 +29,9 @@ Gemini reads the messages; plain code returns `booked` only on a unique full mat
 All sources are simulated. A forged message with matching details would pass.
 No false bookings in our final test runs; AI extraction can still make mistakes.
 
+## Evals
+`npm run eval` scores the investigator on `evals/messages.json` (50 synthetic messy messages) using real Gemini — needs `GEMINI_API_KEY` and `EVAL_DELAY_MS` for rate limits. `falseBooked` (said "booked" when it wasn't) must stay empty; `missed` is safe but worth watching. `-- --worst-case` swaps Gemini for an AI that always claims a perfect ticket, testing only the plain-code rules. `-- --file=evals/heldout.json` scores any other set in the same `[name, "booked"|"unsure", text]` format — run a held-out set once *before* changing rules, since tuning to the test inflates the score. Results so far: `evals/heldout-run1.txt` (before fixes), `evals/heldout-run2.txt` (after). Limits: all sets are synthetic; ~34 messages is a smoke test, not a benchmark.
+
 ## Deploy
 Any single Node web service (e.g. Render): build `npm install`, start `npm start`, set GEMINI_API_KEY.
 
