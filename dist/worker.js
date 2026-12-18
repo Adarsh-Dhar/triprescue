@@ -1,5 +1,6 @@
 import { investigate } from './investigator.js';
-import { readTicket } from './gemini.js';
+import { log } from './agent.js';
+import { readTicket, chooseSource } from './gemini.js';
 import { db, get, set, actions, add } from './db.js';
 import { trainRefund } from './rules.js';
 import { plan } from './deadline.js';
@@ -12,7 +13,8 @@ const read = async (text) => {
     cache.set(text, t);
     return t;
 };
-export const deps = { read, crash: () => process.exit(1) };
+const choose = async (left, trace) => process.env.GEMINI_API_KEY ? chooseSource(left, trace) : left[0];
+export const deps = { read, choose, crash: () => process.exit(1) };
 const api = {
     askHuman: (payload) => {
         const d = JSON.parse(payload).departs;
@@ -21,7 +23,7 @@ const api = {
     investigate: async (id) => {
         const p = JSON.parse(actions().find(a => a.request_id === id)?.payload ?? '{}');
         const expected = { train: String(p.code).split(' ')[0], date: p.date, passengers: p.passengers ?? (p.passenger ? [p.passenger] : []), fare: p.fare, since: p.approvedAt };
-        const r = await investigate(id, expected, s => provider(`/evidence?source=${s}&id=${id}`), deps.read);
+        const r = await investigate(id, expected, s => provider(`/evidence?source=${s}&id=${id}`), deps.read, deps.choose);
         const key = id.split('_')[0] + ':trace';
         set(key, r.trace);
         return r.verdict;
@@ -53,6 +55,8 @@ const save = (a, patch) => {
             rule: quote.label,
         });
     }
+    if (patch.status && patch.status !== 'pending')
+        log(a.id.split(':')[0], `${a.kind}: ${patch.status}. ${patch.note ?? ''}`);
     for (const [k, v] of Object.entries(patch))
         db.prepare(`UPDATE actions SET ${k}=? WHERE id=?`).run(v, a.id);
 };

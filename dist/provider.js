@@ -1,5 +1,6 @@
 // SIMULATED train and payment provider. Say so in the demo.
 import http from 'node:http';
+const sold = new Set(); // sid|train code
 const reversed = new Set();
 const charges = []; // every time money is taken for a train booking
 const charge = (id, kind) => {
@@ -27,7 +28,7 @@ export const handler = (async (req, res) => {
         res.end(JSON.stringify(x));
     };
     if (url.pathname === '/trains')
-        return send(trains);
+        return send(trains.map(t => ({ ...t, soldOut: t.soldOut || sold.has(`${sid}|${t.code}`) })));
     if (url.pathname === '/bookings')
         return send(Object.values(bookings).filter(b => b.id.startsWith(sid + '_')));
     if (url.pathname === '/fault') {
@@ -55,6 +56,9 @@ export const handler = (async (req, res) => {
             if (id.startsWith(sid + '_'))
                 debitsOnly.delete(id);
         delete faults[sid];
+        for (const k of sold)
+            if (k.startsWith(sid + '|'))
+                sold.delete(k);
         for (let i = charges.length - 1; i >= 0; i--)
             if (charges[i].startsWith(sid + '_'))
                 charges.splice(i, 1);
@@ -95,6 +99,11 @@ export const handler = (async (req, res) => {
     }
     if (trains.find(t => t.code === d.payload?.code)?.soldOut && d.kind === 'book')
         return send({ error: 'Sold out' }, 409);
+    if (f.sellOut && d.kind === 'book') {
+        f.sellOut = 0;
+        sold.add(`${sid}|${d.payload.code}`);
+        return send({ error: 'Sold out' }, 409);
+    }
     // Debit-only is per request: once money is taken without a ticket, every retry
     // for that ID drops too, so the ledger exhausts attempts and asks a human.
     if (f.debitOnly || debitsOnly.has(d.id)) {

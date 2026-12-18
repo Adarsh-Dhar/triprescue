@@ -8,7 +8,10 @@ li{margin:.4rem 0}.confirmed{color:#188038}.pending{color:#b06000}.failed,.needs
 <h1>TripRescue</h1><p>Your tickets don’t know about each other. All bookings here are simulated.</p>
 <div class="sign" id="sign"></div>
 <div id="confirmbar" hidden style="border:2px solid #b06000;padding:.6rem;margin:.5rem 0"><b>Check these tickets:</b> AI read them from your text. Train fare ₹<input id="farefix" type="number" min="0" max="40000" style="width:6rem"> Passengers <input id="paxfix" style="width:16rem"> <button onclick="post('/trips/confirm',{fare:+farefix.value,passengers:paxfix.value})">Looks right, continue</button> Edit the fare if it doesn't match the ticket. Nothing happens until you confirm.</div>
+<p><button onclick="post('/monitor/start')">Start flight monitor</button> Max extra ₹<input id="mx" type="number" value="800" style="width:5rem"> Leave by <input id="lb" type="time" value="23:59"> <button onclick="post('/prefs',{maxExtra:mx.value,leaveBy:lb.value})">Save preferences</button></p>
+<p id="advice"></p>
 <h2>Break something</h2>
+<button onclick="post('/chaos',{type:'sellOut'})">Sell out the chosen train</button>
 <button onclick="post('/trips/delay',{minutes:180})">Delay flight 3 hours</button>
 <button onclick="post('/chaos',{type:'timeout'})">Lose next booking reply</button>
 <button onclick="post('/chaos',{type:'crash'})">Crash worker after next booking</button>
@@ -25,6 +28,7 @@ li{margin:.4rem 0}.confirmed{color:#188038}.pending{color:#b06000}.failed,.needs
 <button onclick="post('/events',{type:'reversal'})">Debit reversed</button>
 <button onclick="post('/actions/resolve',{result:'found'})">I found my ticket</button>
 <button onclick="post('/actions/resolve',{result:'not_found'})">No ticket exists</button>
+<h2>Agent timeline</h2><ol id="events"></ol>
 <h2>Investigation</h2><ul id="trace"></ul>
 <p id="error" role="alert"></p>
 <script>
@@ -38,6 +42,8 @@ function show(s){
   options.innerHTML=s.options.map((o,i)=>`<li>${esc(o.code)}, ${time(o.depart)}, ₹${+o.fare}${o.netCost!==undefined?` (net ₹${o.netCost} after refund)` : ''}. ${esc(o.reason)} <button onclick="post('/options/approve',{code:opts[${i}].code})">Approve</button></li>`).join('')||(s.searched&&s.risk?'<li>No safe train found. Needs a human.</li>':'<li>Delay the flight to see fixes.</li>');
   ledger.innerHTML=s.actions.map(a=>`<li class="${a.status}"><b>${a.kind}: ${a.status}</b> (attempts ${a.attempts}) ${esc(a.note)}</li>`).join('')||'<li>No actions yet.</li>';
   trace.innerHTML=s.trace.map(t=>`<li>${esc(t)}</li>`).join('')||'<li>Runs only when the outcome is unknown.</li>';
+  events.innerHTML=s.events.map(e=>`<li>${time(e.at)} ${esc(e.text)}</li>`).join('');
+  const p=s.proposal; advice.textContent=p?`Agent suggests: ${p.advice==='wait'?'wait; fallback':'book'} ${p.code}. ${p.why} (${p.by})`:'';
   const k=s.card; card.hidden=!k;
   if(k)card.innerHTML=`${esc(k.do)}${k.by?` before ${time(k.by)}`:''}<br>Old train ticket: ₹${+k.recover} recoverable, ₹${+k.lose} lost (${esc(k.why)})<br>Flight rights: ${k.rights.map(esc).join('; ')||'none yet at this delay'}`;
   summary.textContent=`Tickets booked at provider: ${s.bookings.filter(b=>b.kind==='book').length}. Old ticket refund: ${s.refundQuote.amount?s.refund:'none due'}. Cancel now recovers ₹${s.refundQuote.amount} (${esc(s.refundQuote.label)}).`;

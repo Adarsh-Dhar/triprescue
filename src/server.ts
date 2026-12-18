@@ -1,8 +1,9 @@
 import http from 'node:http';
 import { readFileSync, mkdirSync, writeFileSync } from 'node:fs';
+import { plan, reject, log, TRANSFER, BUDGET, MAX_FARE, type Prefs, type Proposal } from './agent.js';
 import { db, get, set, actions, add, type ActionRow } from './db.js';
 import { provider } from './api.js';
-import { rank, parse, type Trip, type TrainOption } from './gemini.js';
+import { parse, type Trip, type TrainOption } from './gemini.js';
 import { trainRefund, type Money } from './rules.js';
 import { actionCard } from './card.js';
 
@@ -10,7 +11,6 @@ const sample: Trip = {
   flight: { code: '6E 2045 (sample)', from: 'Bhubaneswar', to: 'Delhi', arrive: '2027-01-10T15:00:00+05:30' },
   train: { code: '12015 Ajmer Shatabdi (sample)', from: 'Delhi', to: 'Jaipur', depart: '2027-01-10T17:30:00+05:30', fare: 1000, passengers: ['TEST TRAVELLER'] },
 };
-const TRANSFER = 90, BUDGET = 800, MAX_FARE = 3000; // minutes airport to station; max extra rupees; cap total spend. CONFUSED: tune all.
 
 interface State {
   trip: Trip;
@@ -20,6 +20,10 @@ interface State {
   buffer: number;
   risk: boolean;
   budget: number;
+  prefs: Prefs;
+  proposal: Proposal | null;
+  events: { at: string; text: string }[];
+  monitoring: boolean;
   options: TrainOption[];
   searched: boolean;
   actions: ActionRow[];
@@ -39,6 +43,10 @@ const state = async (sid: string): Promise<State> => {
     trip, confirmed: get<boolean>(sid + ':confirmed', true), delay, eta, buffer,
     risk: buffer < TRANSFER,
     budget: BUDGET,
+    prefs: get<Prefs>(sid + ':prefs', { maxExtra: BUDGET, leaveBy: '23:59' }),
+    proposal: get<Proposal | null>(sid + ':proposal', null),
+    events: get<{ at: string; text: string }[]>(sid + ':events', []),
+    monitoring: timers.has(sid),
     options: get<TrainOption[]>(sid + ':options', []),
     searched: get<boolean>(sid + ':searched', false),
     actions: mine,
@@ -53,7 +61,44 @@ const state = async (sid: string): Promise<State> => {
   };
 };
 
+const context = async (sid: string) => {
+  const s = await state(sid);
+  const n = s.trip.train.passengers?.length ?? 1;
+  const skip = get<string[]>(sid + ':excluded', []);
+  // Mock fares are per person. Budget and cap apply to the group total.
+  const trains = (await provider<TrainOption[]>(`/trains?sid=${sid}`)).map(t => ({ ...t, fare: t.fare * n, soldOut: t.soldOut || skip.includes(t.code) }));
+  return { s, c: { eta: s.eta, oldFare: s.trip.train.fare, refund: s.refundQuote.amount, prefs: s.prefs, trains } };
+};
+
+const replan = async (sid: string) => {
+  const { s, c } = await context(sid);
+  set(sid + ':oldDepart', s.trip.train.depart);
+  const r = s.risk ? await plan(sid, c) : { options: [], proposal: null };
+  set(sid + ':options', r.options.map(o => ({ ...o, netCost: o.fare - s.refundQuote.amount })));
+  set(sid + ':proposal', r.proposal);
+  set(sid + ':searched', true);
+};
+
+// Simulated flight feed: the delay grows and the agent reacts on its own.
+const timers = new Map<string, NodeJS.Timeout>();
+const stop = (sid: string) => { clearInterval(timers.get(sid)); timers.delete(sid); };
+const monitor = (sid: string) => {
+  stop(sid);
+  const feed = [20, 60, 180];
+  timers.set(sid, setInterval(async () => {
+    const minutes = feed.shift()!;
+    if (!feed.length) stop(sid);
+    try {
+      set(sid + ':delay', minutes);
+      const s = await state(sid);
+      log(sid, `Monitor: flight now ${minutes} min late, ${s.buffer} min to connect${s.risk ? ' (at risk)' : ''}`);
+      if (s.risk && !s.actions.some(a => a.kind === 'book' && a.status !== 'failed')) await replan(sid);
+    } catch (e) { console.error(e); }
+  }, 5000));
+};
+
 const reset = async (sid: string) => {
+  stop(sid);
   db.prepare('DELETE FROM actions WHERE id LIKE ?').run(sid + ':%');
   db.prepare('DELETE FROM kv WHERE k LIKE ?').run(sid + ':%');
   await provider('/reset', { sid });
@@ -80,7 +125,32 @@ export const routes: Record<string, RouteHandler> = {
       'POST /api/reset              wipe this session\'s trip, ledger rows and provider state',
     ],
   }),
-  'GET /api/state': async (_b, sid) => withCard(await state(sid)),
+  'GET /api/state': async (_b, sid) => {
+    // A failed booking is replanned once, without that train. It still needs a new approval.
+    const failed = actions(sid).find(a => a.kind === 'book' && a.status === 'failed');
+    if (failed && get<string>(sid + ':replanned', '') !== failed.request_id) {
+      set(sid + ':replanned', failed.request_id);
+      const code = JSON.parse(failed.payload).code;
+      if (failed.note === 'Sold out') set(sid + ':excluded', [...get<string[]>(sid + ':excluded', []), code]);
+      log(sid, `Booking ${code} failed (${failed.note}). Replanning.`);
+      await replan(sid);
+    }
+    return withCard(await state(sid));
+  },
+
+  'POST /api/monitor/start': async (_b, sid) => {
+    if (!get<boolean>(sid + ':confirmed', true)) throw new Error('Confirm your tickets first');
+    log(sid, 'Monitor started');
+    monitor(sid);
+  },
+
+  'POST /api/prefs': async ({ maxExtra, leaveBy }, sid) => {
+    const m = Number(maxExtra);
+    if (!Number.isFinite(m) || m < 0 || m > BUDGET || !/^([01]\d|2[0-3]):[0-5]\d$/.test(leaveBy)) throw new Error(`Extra must be 0 to ${BUDGET}, time HH:MM`);
+    set(sid + ':prefs', { maxExtra: m, leaveBy });
+    log(sid, `Preference saved: up to Rs ${m} extra, leave by ${leaveBy}`);
+    if (get<boolean>(sid + ':searched', false)) await replan(sid);
+  },
 
   'POST /api/trips/parse': async ({ text }, sid) => {
     const t = await parse(String(text ?? '').slice(0, 4000));
@@ -109,23 +179,19 @@ export const routes: Record<string, RouteHandler> = {
 
   'POST /api/trips/delay': async ({ minutes }, sid) => {
     if (!get<boolean>(sid + ':confirmed', true)) throw new Error('Confirm your tickets first');
+    stop(sid);
     set(sid + ':delay', Number(minutes) || 0);
-    const s = await state(sid);
-    const n = s.trip.train.passengers?.length ?? 1;
-    // Mock fares are per person. Budget and cap apply to the group total.
-    const trains = (await provider<TrainOption[]>('/trains')).map(t => ({ ...t, fare: t.fare * n }));
-    const ok = trains.filter(t => !t.soldOut && (Date.parse(t.depart) - s.eta) / 60000 >= TRANSFER && t.fare - s.trip.train.fare <= BUDGET && t.fare <= MAX_FARE);
-    const ranked = s.risk ? await rank(ok) : [];
-    // True cost: new fare minus what the held ticket really refunds under Indian rules.
-    set(sid + ':options', ranked.map(o => ({ ...o, netCost: o.fare - s.refundQuote.amount })));
-    set(sid + ':searched', true);
+    await replan(sid);
   },
 
   'POST /api/options/approve': async ({ code }, sid) => {
     const s = await state(sid);
     if (!s.confirmed) throw new Error('Confirm your tickets first');
     const o = s.options.find(o => o.code === code && !o.soldOut);
-    if (!s.risk || !o) throw new Error('Option not available');
+    const { c } = await context(sid);
+    const now = c.trains.find(t => t.code === code);
+    if (!s.risk || !o || !now || reject(now, c)) throw new Error('Option not available'); // recheck at approval time
+    log(sid, `You approved ${code}`);
     db.prepare("DELETE FROM actions WHERE id=? AND status='failed'").run(sid + ':book');
     // CONFUSED: passenger is a fixed sample name. Take it from the parsed ticket in a real version.
     // CONFUSED: sample trains are in 2027, so the demo pretends departure is 61 minutes away.

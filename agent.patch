@@ -1,0 +1,334 @@
+diff --git a/public/index.html b/public/index.html
+index db1a768..767dd2d 100644
+--- a/public/index.html
++++ b/public/index.html
+@@ -8,7 +8,10 @@ li{margin:.4rem 0}.confirmed{color:#188038}.pending{color:#b06000}.failed,.needs
+ <h1>TripRescue</h1><p>Your tickets don’t know about each other. All bookings here are simulated.</p>
+ <div class="sign" id="sign"></div>
+ <div id="confirmbar" hidden style="border:2px solid #b06000;padding:.6rem;margin:.5rem 0"><b>Check these tickets:</b> AI read them from your text. Train fare ₹<input id="farefix" type="number" min="0" max="40000" style="width:6rem"> Passengers <input id="paxfix" style="width:16rem"> <button onclick="post('/trips/confirm',{fare:+farefix.value,passengers:paxfix.value})">Looks right, continue</button> Edit the fare if it doesn't match the ticket. Nothing happens until you confirm.</div>
++<p><button onclick="post('/monitor/start')">Start flight monitor</button> Max extra ₹<input id="mx" type="number" value="800" style="width:5rem"> Leave by <input id="lb" type="time" value="23:59"> <button onclick="post('/prefs',{maxExtra:mx.value,leaveBy:lb.value})">Save preferences</button></p>
++<p id="advice"></p>
+ <h2>Break something</h2>
++<button onclick="post('/chaos',{type:'sellOut'})">Sell out the chosen train</button>
+ <button onclick="post('/trips/delay',{minutes:180})">Delay flight 3 hours</button>
+ <button onclick="post('/chaos',{type:'timeout'})">Lose next booking reply</button>
+ <button onclick="post('/chaos',{type:'crash'})">Crash worker after next booking</button>
+@@ -25,6 +28,7 @@ li{margin:.4rem 0}.confirmed{color:#188038}.pending{color:#b06000}.failed,.needs
+ <button onclick="post('/events',{type:'reversal'})">Debit reversed</button>
+ <button onclick="post('/actions/resolve',{result:'found'})">I found my ticket</button>
+ <button onclick="post('/actions/resolve',{result:'not_found'})">No ticket exists</button>
++<h2>Agent timeline</h2><ol id="events"></ol>
+ <h2>Investigation</h2><ul id="trace"></ul>
+ <p id="error" role="alert"></p>
+ <script>
+@@ -38,6 +42,8 @@ function show(s){
+   options.innerHTML=s.options.map((o,i)=>`<li>${esc(o.code)}, ${time(o.depart)}, ₹${+o.fare}${o.netCost!==undefined?` (net ₹${o.netCost} after refund)` : ''}. ${esc(o.reason)} <button onclick="post('/options/approve',{code:opts[${i}].code})">Approve</button></li>`).join('')||(s.searched&&s.risk?'<li>No safe train found. Needs a human.</li>':'<li>Delay the flight to see fixes.</li>');
+   ledger.innerHTML=s.actions.map(a=>`<li class="${a.status}"><b>${a.kind}: ${a.status}</b> (attempts ${a.attempts}) ${esc(a.note)}</li>`).join('')||'<li>No actions yet.</li>';
+   trace.innerHTML=s.trace.map(t=>`<li>${esc(t)}</li>`).join('')||'<li>Runs only when the outcome is unknown.</li>';
++  events.innerHTML=s.events.map(e=>`<li>${time(e.at)} ${esc(e.text)}</li>`).join('');
++  const p=s.proposal; advice.textContent=p?`Agent suggests: ${p.advice==='wait'?'wait; fallback':'book'} ${p.code}. ${p.why} (${p.by})`:'';
+   const k=s.card; card.hidden=!k;
+   if(k)card.innerHTML=`${esc(k.do)}${k.by?` before ${time(k.by)}`:''}<br>Old train ticket: ₹${+k.recover} recoverable, ₹${+k.lose} lost (${esc(k.why)})<br>Flight rights: ${k.rights.map(esc).join('; ')||'none yet at this delay'}`;
+   summary.textContent=`Tickets booked at provider: ${s.bookings.filter(b=>b.kind==='book').length}. Old ticket refund: ${s.refundQuote.amount?s.refund:'none due'}. Cancel now recovers ₹${s.refundQuote.amount} (${esc(s.refundQuote.label)}).`;
+diff --git a/src/agent.ts b/src/agent.ts
+new file mode 100644
+index 0000000..cad5270
+--- /dev/null
++++ b/src/agent.ts
+@@ -0,0 +1,49 @@
++// The planner. Gemini chooses read-only tools and suggests; plain code checks. Nothing here spends money.
++import { ask, type TrainOption } from './gemini.js';
++import { get, set } from './db.js';
++
++export const TRANSFER = 90, BUDGET = 800, MAX_FARE = 3000;
++export interface Prefs { maxExtra: number; leaveBy: string } // leaveBy is HH:MM IST
++export interface Ctx { eta: number; oldFare: number; refund: number; prefs: Prefs; trains: TrainOption[] }
++export interface Proposal { code: string; why: string; advice: 'book' | 'wait'; by: 'gemini' | 'fallback' }
++
++export const log = (sid: string, text: string) =>
++  set(sid + ':events', [...get<{ at: string; text: string }[]>(sid + ':events', []), { at: new Date().toISOString(), text }].slice(-60));
++
++export const reject = (t: TrainOption, c: Ctx): string | null =>
++  t.soldOut ? 'sold out'
++  : (Date.parse(t.depart) - c.eta) / 60000 < TRANSFER ? 'not enough transfer time'
++  : t.fare - c.oldFare > c.prefs.maxExtra ? 'over your extra budget'
++  : t.fare > MAX_FARE ? 'over the fare cap'
++  : t.depart.slice(11, 16) > c.prefs.leaveBy ? 'leaves later than you want'
++  : null;
++
++export async function plan(sid: string, c: Ctx): Promise<{ options: TrainOption[]; proposal: Proposal | null }> {
++  const safe = c.trains.filter(t => !reject(t, c)).sort((a, b) => a.depart.localeCompare(b.depart));
++  for (const t of c.trains) { const r = reject(t, c); if (r) log(sid, `Checker rejected ${t.code}: ${r}`); }
++  if (!safe.length) { log(sid, 'No safe train. A person needs to decide.'); return { options: [], proposal: null }; }
++
++  const tools: Record<string, () => unknown> = {
++    search_trains: () => c.trains,
++    check_timing: () => c.trains.map(t => ({ code: t.code, minutesAfterLanding: Math.round((Date.parse(t.depart) - c.eta) / 60000) })),
++    refund: () => ({ recoverableFromOldTicket: c.refund }),
++    budget: () => ({ oldFare: c.oldFare, ...c.prefs }),
++  };
++  let pick: { code: string; why: string; advice: string } | null = null;
++  const seen: string[] = [];
++  for (let step = 0; step < 5 && !pick && process.env.GEMINI_API_KEY; step++) {
++    try {
++      const out = await ask(`You plan a replacement train after a flight delay. Unused tools: ${Object.keys(tools).filter(n => !seen.some(s => s.startsWith(n + ':'))).join(', ')}. Results so far: ${seen.join(' | ') || 'none'}. Reply with JSON only: {"tool":name} or, when ready, {"code":train code,"why":"under 20 words","advice":"book"|"wait"}. Use "wait" only if the delay may still shrink enough to make the original train.`);
++      if (tools[out.tool]) { seen.push(`${out.tool}: ${JSON.stringify(tools[out.tool]!())}`); log(sid, `Agent used tool: ${out.tool}`); }
++      else if (safe.some(t => t.code === out.code)) pick = out;
++      else if (out.code) { log(sid, `Checker rejected the agent's choice: ${out.code}`); seen.push(`rejected: ${out.code} is not safe`); }
++    } catch (e) { log(sid, 'AI unavailable, using code rules'); break; }
++  }
++  const best = safe.find(t => t.code === pick?.code) ?? safe[0]!;
++  const buffer = Math.round((Date.parse(get<string>(sid + ':oldDepart', '')) - c.eta) / 60000);
++  // Code has the last word on waiting: only when the original train is narrowly missed.
++  const advice = pick?.advice === 'wait' && buffer >= TRANSFER - 30 ? 'wait' : 'book';
++  const why = pick?.why ?? 'Earliest train that passes every check';
++  log(sid, `Proposal: ${advice === 'wait' ? 'wait, fallback is ' : 'book '}${best.code}. ${why}`);
++  return { options: [best, ...safe.filter(t => t !== best)].map(t => ({ ...t, reason: t === best ? why : 'Also passes every check' })), proposal: { code: best.code, why, advice, by: pick ? 'gemini' : 'fallback' } };
++}
+diff --git a/src/gemini.ts b/src/gemini.ts
+index 7a6fe76..7a951f4 100644
+--- a/src/gemini.ts
++++ b/src/gemini.ts
+@@ -15,7 +15,7 @@ export interface TrainOption {
+   netCost?: number; // fare minus what the old ticket really refunds
+ }
+ 
+-async function ask(prompt: string): Promise<any> {
++export async function ask(prompt: string): Promise<any> {
+   const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
+   const r = await ai.models.generateContent({
+     model: process.env.GEMINI_MODEL || 'gemini-3.8-flash',
+diff --git a/src/provider.ts b/src/provider.ts
+index 021c737..2540643 100644
+--- a/src/provider.ts
++++ b/src/provider.ts
+@@ -14,6 +14,7 @@ interface Train {
+   soldOut?: boolean;
+ }
+ 
++const sold = new Set<string>(); // sid|train code
+ const reversed = new Set<string>();
+ const charges: string[] = []; // every time money is taken for a train booking
+ const charge = (id: string, kind: string) => {
+@@ -40,7 +41,7 @@ export const handler = (async (req: http.IncomingMessage, res: http.ServerRespon
+     res.writeHead(code);
+     res.end(JSON.stringify(x));
+   };
+-  if (url.pathname === '/trains') return send(trains);
++  if (url.pathname === '/trains') return send(trains.map(t => ({ ...t, soldOut: t.soldOut || sold.has(`${sid}|${t.code}`) })));
+   if (url.pathname === '/bookings')
+     return send(Object.values(bookings).filter(b => b.id.startsWith(sid + '_')));
+   if (url.pathname === '/fault') {
+@@ -59,6 +60,7 @@ export const handler = (async (req: http.IncomingMessage, res: http.ServerRespon
+     for (const id in bookings) if (id.startsWith(sid + '_')) delete bookings[id];
+     for (const id of debitsOnly.keys()) if (id.startsWith(sid + '_')) debitsOnly.delete(id);
+     delete faults[sid];
++    for (const k of sold) if (k.startsWith(sid + '|')) sold.delete(k);
+     for (let i = charges.length - 1; i >= 0; i--) if (charges[i]!.startsWith(sid + '_')) charges.splice(i, 1);
+     return send({});
+   }
+@@ -91,6 +93,11 @@ export const handler = (async (req: http.IncomingMessage, res: http.ServerRespon
+   }
+   if (trains.find(t => t.code === d.payload?.code)?.soldOut && d.kind === 'book')
+     return send({ error: 'Sold out' }, 409);
++  if (f.sellOut && d.kind === 'book') {
++    f.sellOut = 0;
++    sold.add(`${sid}|${d.payload.code}`);
++    return send({ error: 'Sold out' }, 409);
++  }
+   // Debit-only is per request: once money is taken without a ticket, every retry
+   // for that ID drops too, so the ledger exhausts attempts and asks a human.
+   if (f.debitOnly || debitsOnly.has(d.id)) {
+diff --git a/src/server.ts b/src/server.ts
+index f1c8bb8..7178176 100644
+--- a/src/server.ts
++++ b/src/server.ts
+@@ -1,8 +1,9 @@
+ import http from 'node:http';
+ import { readFileSync, mkdirSync, writeFileSync } from 'node:fs';
++import { plan, reject, log, TRANSFER, BUDGET, MAX_FARE, type Prefs, type Proposal } from './agent.js';
+ import { db, get, set, actions, add, type ActionRow } from './db.js';
+ import { provider } from './api.js';
+-import { rank, parse, type Trip, type TrainOption } from './gemini.js';
++import { parse, type Trip, type TrainOption } from './gemini.js';
+ import { trainRefund, type Money } from './rules.js';
+ import { actionCard } from './card.js';
+ 
+@@ -10,7 +11,6 @@ const sample: Trip = {
+   flight: { code: '6E 2045 (sample)', from: 'Bhubaneswar', to: 'Delhi', arrive: '2027-01-10T15:00:00+05:30' },
+   train: { code: '12015 Ajmer Shatabdi (sample)', from: 'Delhi', to: 'Jaipur', depart: '2027-01-10T17:30:00+05:30', fare: 1000, passengers: ['TEST TRAVELLER'] },
+ };
+-const TRANSFER = 90, BUDGET = 800, MAX_FARE = 3000; // minutes airport to station; max extra rupees; cap total spend. CONFUSED: tune all.
+ 
+ interface State {
+   trip: Trip;
+@@ -20,6 +20,10 @@ interface State {
+   buffer: number;
+   risk: boolean;
+   budget: number;
++  prefs: Prefs;
++  proposal: Proposal | null;
++  events: { at: string; text: string }[];
++  monitoring: boolean;
+   options: TrainOption[];
+   searched: boolean;
+   actions: ActionRow[];
+@@ -39,6 +43,10 @@ const state = async (sid: string): Promise<State> => {
+     trip, confirmed: get<boolean>(sid + ':confirmed', true), delay, eta, buffer,
+     risk: buffer < TRANSFER,
+     budget: BUDGET,
++    prefs: get<Prefs>(sid + ':prefs', { maxExtra: BUDGET, leaveBy: '23:59' }),
++    proposal: get<Proposal | null>(sid + ':proposal', null),
++    events: get<{ at: string; text: string }[]>(sid + ':events', []),
++    monitoring: timers.has(sid),
+     options: get<TrainOption[]>(sid + ':options', []),
+     searched: get<boolean>(sid + ':searched', false),
+     actions: mine,
+@@ -53,7 +61,44 @@ const state = async (sid: string): Promise<State> => {
+   };
+ };
+ 
++const context = async (sid: string) => {
++  const s = await state(sid);
++  const n = s.trip.train.passengers?.length ?? 1;
++  const skip = get<string[]>(sid + ':excluded', []);
++  // Mock fares are per person. Budget and cap apply to the group total.
++  const trains = (await provider<TrainOption[]>(`/trains?sid=${sid}`)).map(t => ({ ...t, fare: t.fare * n, soldOut: t.soldOut || skip.includes(t.code) }));
++  return { s, c: { eta: s.eta, oldFare: s.trip.train.fare, refund: s.refundQuote.amount, prefs: s.prefs, trains } };
++};
++
++const replan = async (sid: string) => {
++  const { s, c } = await context(sid);
++  set(sid + ':oldDepart', s.trip.train.depart);
++  const r = s.risk ? await plan(sid, c) : { options: [], proposal: null };
++  set(sid + ':options', r.options.map(o => ({ ...o, netCost: o.fare - s.refundQuote.amount })));
++  set(sid + ':proposal', r.proposal);
++  set(sid + ':searched', true);
++};
++
++// Simulated flight feed: the delay grows and the agent reacts on its own.
++const timers = new Map<string, NodeJS.Timeout>();
++const stop = (sid: string) => { clearInterval(timers.get(sid)); timers.delete(sid); };
++const monitor = (sid: string) => {
++  stop(sid);
++  const feed = [20, 60, 180];
++  timers.set(sid, setInterval(async () => {
++    const minutes = feed.shift()!;
++    if (!feed.length) stop(sid);
++    try {
++      set(sid + ':delay', minutes);
++      const s = await state(sid);
++      log(sid, `Monitor: flight now ${minutes} min late, ${s.buffer} min to connect${s.risk ? ' (at risk)' : ''}`);
++      if (s.risk && !s.actions.some(a => a.kind === 'book' && a.status !== 'failed')) await replan(sid);
++    } catch (e) { console.error(e); }
++  }, 5000));
++};
++
+ const reset = async (sid: string) => {
++  stop(sid);
+   db.prepare('DELETE FROM actions WHERE id LIKE ?').run(sid + ':%');
+   db.prepare('DELETE FROM kv WHERE k LIKE ?').run(sid + ':%');
+   await provider('/reset', { sid });
+@@ -80,7 +125,32 @@ export const routes: Record<string, RouteHandler> = {
+       'POST /api/reset              wipe this session\'s trip, ledger rows and provider state',
+     ],
+   }),
+-  'GET /api/state': async (_b, sid) => withCard(await state(sid)),
++  'GET /api/state': async (_b, sid) => {
++    // A failed booking is replanned once, without that train. It still needs a new approval.
++    const failed = actions(sid).find(a => a.kind === 'book' && a.status === 'failed');
++    if (failed && get<string>(sid + ':replanned', '') !== failed.request_id) {
++      set(sid + ':replanned', failed.request_id);
++      const code = JSON.parse(failed.payload).code;
++      if (failed.note === 'Sold out') set(sid + ':excluded', [...get<string[]>(sid + ':excluded', []), code]);
++      log(sid, `Booking ${code} failed (${failed.note}). Replanning.`);
++      await replan(sid);
++    }
++    return withCard(await state(sid));
++  },
++
++  'POST /api/monitor/start': async (_b, sid) => {
++    if (!get<boolean>(sid + ':confirmed', true)) throw new Error('Confirm your tickets first');
++    log(sid, 'Monitor started');
++    monitor(sid);
++  },
++
++  'POST /api/prefs': async ({ maxExtra, leaveBy }, sid) => {
++    const m = Number(maxExtra);
++    if (!Number.isFinite(m) || m < 0 || m > BUDGET || !/^([01]\d|2[0-3]):[0-5]\d$/.test(leaveBy)) throw new Error(`Extra must be 0 to ${BUDGET}, time HH:MM`);
++    set(sid + ':prefs', { maxExtra: m, leaveBy });
++    log(sid, `Preference saved: up to Rs ${m} extra, leave by ${leaveBy}`);
++    if (get<boolean>(sid + ':searched', false)) await replan(sid);
++  },
+ 
+   'POST /api/trips/parse': async ({ text }, sid) => {
+     const t = await parse(String(text ?? '').slice(0, 4000));
+@@ -109,23 +179,19 @@ export const routes: Record<string, RouteHandler> = {
+ 
+   'POST /api/trips/delay': async ({ minutes }, sid) => {
+     if (!get<boolean>(sid + ':confirmed', true)) throw new Error('Confirm your tickets first');
++    stop(sid);
+     set(sid + ':delay', Number(minutes) || 0);
+-    const s = await state(sid);
+-    const n = s.trip.train.passengers?.length ?? 1;
+-    // Mock fares are per person. Budget and cap apply to the group total.
+-    const trains = (await provider<TrainOption[]>('/trains')).map(t => ({ ...t, fare: t.fare * n }));
+-    const ok = trains.filter(t => !t.soldOut && (Date.parse(t.depart) - s.eta) / 60000 >= TRANSFER && t.fare - s.trip.train.fare <= BUDGET && t.fare <= MAX_FARE);
+-    const ranked = s.risk ? await rank(ok) : [];
+-    // True cost: new fare minus what the held ticket really refunds under Indian rules.
+-    set(sid + ':options', ranked.map(o => ({ ...o, netCost: o.fare - s.refundQuote.amount })));
+-    set(sid + ':searched', true);
++    await replan(sid);
+   },
+ 
+   'POST /api/options/approve': async ({ code }, sid) => {
+     const s = await state(sid);
+     if (!s.confirmed) throw new Error('Confirm your tickets first');
+     const o = s.options.find(o => o.code === code && !o.soldOut);
+-    if (!s.risk || !o) throw new Error('Option not available');
++    const { c } = await context(sid);
++    const now = c.trains.find(t => t.code === code);
++    if (!s.risk || !o || !now || reject(now, c)) throw new Error('Option not available'); // recheck at approval time
++    log(sid, `You approved ${code}`);
+     db.prepare("DELETE FROM actions WHERE id=? AND status='failed'").run(sid + ':book');
+     // CONFUSED: passenger is a fixed sample name. Take it from the parsed ticket in a real version.
+     // CONFUSED: sample trains are in 2027, so the demo pretends departure is 61 minutes away.
+diff --git a/src/worker.ts b/src/worker.ts
+index 2f6ca22..0923286 100644
+--- a/src/worker.ts
++++ b/src/worker.ts
+@@ -1,5 +1,6 @@
+ import { investigate } from './investigator.js';
+-import { readTicket, type Trip } from './gemini.js';
++import { log } from './agent.js';
++import { readTicket, chooseSource, type Trip } from './gemini.js';
+ import { db, get, set, actions, add, type ActionRow } from './db.js';
+ import { trainRefund } from './rules.js';
+ import { plan } from './deadline.js';
+@@ -13,7 +14,8 @@ const read = async (text: string) => {
+   cache.set(text, t);
+   return t;
+ };
+-export const deps = { read, crash: (): never => process.exit(1) };
++const choose: typeof chooseSource = async (left, trace) => process.env.GEMINI_API_KEY ? chooseSource(left, trace) : left[0]!;
++export const deps = { read, choose, crash: (): never => process.exit(1) };
+ const api = {
+   askHuman: (payload: string) => {
+     const d = JSON.parse(payload).departs;
+@@ -22,7 +24,7 @@ const api = {
+   investigate: async (id: string) => {
+     const p = JSON.parse(actions().find(a => a.request_id === id)?.payload ?? '{}');
+     const expected = { train: String(p.code).split(' ')[0]!, date: p.date, passengers: p.passengers ?? (p.passenger ? [p.passenger] : []), fare: p.fare, since: p.approvedAt };
+-    const r = await investigate(id, expected, s => provider<string[]>(`/evidence?source=${s}&id=${id}`), deps.read);
++    const r = await investigate(id, expected, s => provider<string[]>(`/evidence?source=${s}&id=${id}`), deps.read, deps.choose);
+     const key = id.split('_')[0] + ':trace';
+     set(key, r.trace);
+     return r.verdict;
+@@ -54,6 +56,7 @@ const save = (a: ActionRow, patch: Record<string, string | number>) => {
+       rule: quote.label,
+     });
+   }
++  if (patch.status && patch.status !== 'pending') log(a.id.split(':')[0]!, `${a.kind}: ${patch.status}. ${patch.note ?? ''}`);
+   for (const [k, v] of Object.entries(patch))
+     db.prepare(`UPDATE actions SET ${k}=? WHERE id=?`).run(v, a.id);
+ };

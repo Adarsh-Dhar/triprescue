@@ -15,12 +15,12 @@ export interface TrainOption {
   netCost?: number; // fare minus what the old ticket really refunds
 }
 
-async function ask(prompt: string): Promise<any> {
+export async function ask(prompt: string, timeoutMs = 20000): Promise<any> {
   const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
   const r = await ai.models.generateContent({
     model: process.env.GEMINI_MODEL || 'gemini-3.8-flash',
     contents: prompt,
-    config: { responseMimeType: 'application/json', abortSignal: AbortSignal.timeout(20000) },
+    config: { responseMimeType: 'application/json', abortSignal: AbortSignal.timeout(timeoutMs) },
   });
   return JSON.parse(r.text ?? '');
 }

@@ -1,11 +1,11 @@
 // Gemini only reads tickets and explains/ranks options. It never touches money.
 import { GoogleGenAI } from '@google/genai';
-async function ask(prompt) {
+export async function ask(prompt, timeoutMs = 20000) {
     const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
     const r = await ai.models.generateContent({
         model: process.env.GEMINI_MODEL || 'gemini-3.8-flash',
         contents: prompt,
-        config: { responseMimeType: 'application/json', abortSignal: AbortSignal.timeout(20000) },
+        config: { responseMimeType: 'application/json', abortSignal: AbortSignal.timeout(timeoutMs) },
     });
     return JSON.parse(r.text ?? '');
 }

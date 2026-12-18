@@ -14,6 +14,7 @@ interface Train {
   soldOut?: boolean;
 }
 
+const sold = new Set<string>(); // sid|train code
 const reversed = new Set<string>();
 const charges: string[] = []; // every time money is taken for a train booking
 const charge = (id: string, kind: string) => {
@@ -40,7 +41,7 @@ export const handler = (async (req: http.IncomingMessage, res: http.ServerRespon
     res.writeHead(code);
     res.end(JSON.stringify(x));
   };
-  if (url.pathname === '/trains') return send(trains);
+  if (url.pathname === '/trains') return send(trains.map(t => ({ ...t, soldOut: t.soldOut || sold.has(`${sid}|${t.code}`) })));
   if (url.pathname === '/bookings')
     return send(Object.values(bookings).filter(b => b.id.startsWith(sid + '_')));
   if (url.pathname === '/fault') {
@@ -59,6 +60,7 @@ export const handler = (async (req: http.IncomingMessage, res: http.ServerRespon
     for (const id in bookings) if (id.startsWith(sid + '_')) delete bookings[id];
     for (const id of debitsOnly.keys()) if (id.startsWith(sid + '_')) debitsOnly.delete(id);
     delete faults[sid];
+    for (const k of sold) if (k.startsWith(sid + '|')) sold.delete(k);
     for (let i = charges.length - 1; i >= 0; i--) if (charges[i]!.startsWith(sid + '_')) charges.splice(i, 1);
     return send({});
   }
@@ -91,6 +93,11 @@ export const handler = (async (req: http.IncomingMessage, res: http.ServerRespon
   }
   if (trains.find(t => t.code === d.payload?.code)?.soldOut && d.kind === 'book')
     return send({ error: 'Sold out' }, 409);
+  if (f.sellOut && d.kind === 'book') {
+    f.sellOut = 0;
+    sold.add(`${sid}|${d.payload.code}`);
+    return send({ error: 'Sold out' }, 409);
+  }
   // Debit-only is per request: once money is taken without a ticket, every retry
   // for that ID drops too, so the ledger exhausts attempts and asks a human.
   if (f.debitOnly || debitsOnly.has(d.id)) {
