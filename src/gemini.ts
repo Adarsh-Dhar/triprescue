@@ -11,6 +11,9 @@ export interface TrainOption {
   depart: string;
   fare: number;
   soldOut?: boolean;
+  arrive?: string;
+  seats?: number;
+  cls?: string;
   reason?: string;
   netCost?: number; // fare minus what the old ticket really refunds
 }

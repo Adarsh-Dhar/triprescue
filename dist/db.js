@@ -1,6 +1,9 @@
 import { DatabaseSync } from 'node:sqlite';
 export const db = new DatabaseSync(process.env.LEDGER || 'ledger.db');
-db.exec(`PRAGMA journal_mode=WAL; PRAGMA busy_timeout=3000;
+// busy_timeout must be set before journal_mode: server and worker open the
+// ledger at the same time, and the WAL switch needs the schema lock.
+db.exec('PRAGMA busy_timeout=3000;');
+db.exec(`PRAGMA journal_mode=WAL;
 CREATE TABLE IF NOT EXISTS actions(id TEXT PRIMARY KEY, kind TEXT, request_id TEXT, payload TEXT,
  status TEXT DEFAULT 'pending', attempts INT DEFAULT 0, checks INT DEFAULT 0, note TEXT DEFAULT '');
 CREATE TABLE IF NOT EXISTS kv(k TEXT PRIMARY KEY, v TEXT);`);

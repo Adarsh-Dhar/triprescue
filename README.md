@@ -40,3 +40,8 @@ Mock provider (in memory), per-browser trips, no login. Benchmark is simulated.
 `npm run chaos` runs the real server, worker and provider in-process with a fake clock and a stand-in ticket reader. It assumes a ticket never appears after the money is returned, and models a crash as an injected error rather than a killed process.
 AI-parsed fares are untrusted until the traveller confirms them (the fare is editable on the confirm screen). Each new booking is capped at ₹3000 and fares above ₹10,000 are rejected at parse time; fare and refund accuracy still depend on the traveller's confirmation.
 # triprescue
+
+## Agent layer
+`monitor` (simulated flight feed, `worsening` or `recovering`) -> `planner` (Gemini picks read-only tools, then a train) -> `checker` (plain code: transfer time, seats, budget, fare cap, leave-by) -> traveller approval -> ledger and worker. AI suggests; only code and the traveller's approval can spend money. Waiting is decided by code: only when the delay is shrinking and the original train is narrowly missed. A failed booking triggers one replan without that train, then needs a new approval. Optional Telegram alerts (`TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`, `PUBLIC_URL`) never approve anything.
+
+`npm run eval:planner` scores 30 seeded scenarios (add `-- --worst-case` for an AI that always picks an unsafe train). It reports unsafe final proposals (must be 0), model choices the checker blocked, and how often Gemini differs from the code default. Limits: trains, seats and delays are mock data; scenarios are synthetic; the planner is untested against real timetables.

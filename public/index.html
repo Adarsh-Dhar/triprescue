@@ -8,7 +8,7 @@ li{margin:.4rem 0}.confirmed{color:#188038}.pending{color:#b06000}.failed,.needs
 <h1>TripRescue</h1><p>Your tickets don’t know about each other. All bookings here are simulated.</p>
 <div class="sign" id="sign"></div>
 <div id="confirmbar" hidden style="border:2px solid #b06000;padding:.6rem;margin:.5rem 0"><b>Check these tickets:</b> AI read them from your text. Train fare ₹<input id="farefix" type="number" min="0" max="40000" style="width:6rem"> Passengers <input id="paxfix" style="width:16rem"> <button onclick="post('/trips/confirm',{fare:+farefix.value,passengers:paxfix.value})">Looks right, continue</button> Edit the fare if it doesn't match the ticket. Nothing happens until you confirm.</div>
-<p><button onclick="post('/monitor/start')">Start flight monitor</button> Max extra ₹<input id="mx" type="number" value="800" style="width:5rem"> Leave by <input id="lb" type="time" value="23:59"> <button onclick="post('/prefs',{maxExtra:mx.value,leaveBy:lb.value})">Save preferences</button></p>
+<p><select id="sc"><option value="worsening">Delay keeps growing</option><option value="recovering">Delay shrinks</option></select> <button onclick="post('/monitor/start',{scenario:sc.value})">Start flight monitor</button> <select id="gl"><option value="fastest">Fastest</option><option value="cheapest">Cheapest</option></select> Max extra ₹<input id="mx" type="number" value="800" style="width:5rem"> Leave by <input id="lb" type="time" value="23:59"> <button onclick="post('/prefs',{maxExtra:mx.value,leaveBy:lb.value,goal:gl.value})">Save preferences</button></p>
 <p id="advice"></p>
 <h2>Break something</h2>
 <button onclick="post('/chaos',{type:'sellOut'})">Sell out the chosen train</button>

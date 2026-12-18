@@ -10,6 +10,9 @@ interface Booking {
 interface Train {
   code: string;
   depart: string;
+  arrive?: string;
+  seats?: number;
+  cls?: string;
   fare: number;
   soldOut?: boolean;
 }
@@ -25,9 +28,9 @@ let bookings: Record<string, Booking> = {};
 let faults: Record<string, Record<string, number>> = {};
 
 const trains: Train[] = [
-  { code: '12958 SJ Rajdhani (mock)', depart: '2027-01-10T19:55:00+05:30', fare: 1450 },
-  { code: '12916 Ashram Exp (mock)', depart: '2027-01-10T22:10:00+05:30', fare: 900 },
-  { code: '12986 Double Decker (mock)', depart: '2027-01-10T23:30:00+05:30', fare: 700, soldOut: true },
+  { code: '12958 SJ Rajdhani (mock)', depart: '2027-01-10T19:55:00+05:30', fare: 1450, arrive: '2027-01-11T00:20:00+05:30', seats: 6, cls: '3AC' },
+  { code: '12916 Ashram Exp (mock)', depart: '2027-01-10T22:10:00+05:30', fare: 900, arrive: '2027-01-11T03:05:00+05:30', seats: 2, cls: 'SL' },
+  { code: '12986 Double Decker (mock)', depart: '2027-01-10T23:30:00+05:30', fare: 700, arrive: '2027-01-11T05:15:00+05:30', seats: 0, cls: 'CC', soldOut: true },
 ];
 
 export const handler = (async (req: http.IncomingMessage, res: http.ServerResponse) => {
@@ -43,7 +46,7 @@ export const handler = (async (req: http.IncomingMessage, res: http.ServerRespon
   };
   if (url.pathname === '/trains') return send(trains.map(t => ({ ...t, soldOut: t.soldOut || sold.has(`${sid}|${t.code}`) })));
   if (url.pathname === '/bookings')
-    return send(Object.values(bookings).filter(b => b.id.startsWith(sid + '_')));
+    return send(Object.values(bookings).filter(b => b.id?.startsWith(sid + '_')));
   if (url.pathname === '/fault') {
     f[d.type] = ({ lookupDown: 3, listDown: 3, lateEmail: 1 } as Record<string, number>)[d.type] ?? 1;
     return send({});
@@ -91,6 +94,8 @@ export const handler = (async (req: http.IncomingMessage, res: http.ServerRespon
     }
     return send({ found: bookings[url.searchParams.get('id') ?? ''] ?? null });
   }
+  if (url.pathname !== '/act') return send({ error: 'Not found' }, 404);
+  if (!d.id) return send({ error: 'Missing request id' }, 400);
   if (trains.find(t => t.code === d.payload?.code)?.soldOut && d.kind === 'book')
     return send({ error: 'Sold out' }, 409);
   if (f.sellOut && d.kind === 'book') {

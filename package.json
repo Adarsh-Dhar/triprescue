@@ -9,6 +9,7 @@
     "bench": "tsx src/bench.ts",
     "chaos": "tsx src/chaos.ts",
     "eval": "tsx src/eval.ts",
+    "eval:planner": "node dist/eval-planner.js",
     "bench:investigate": "tsx src/bench-investigator.ts",
     "test:rules": "node --import tsx --test src/rules.test.ts src/card.test.ts"
   },

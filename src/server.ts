@@ -1,5 +1,6 @@
 import http from 'node:http';
 import { readFileSync, mkdirSync, writeFileSync } from 'node:fs';
+import { notify } from './notify.js';
 import { plan, reject, log, TRANSFER, BUDGET, MAX_FARE, type Prefs, type Proposal } from './agent.js';
 import { db, get, set, actions, add, type ActionRow } from './db.js';
 import { provider } from './api.js';
@@ -67,7 +68,7 @@ const context = async (sid: string) => {
   const skip = get<string[]>(sid + ':excluded', []);
   // Mock fares are per person. Budget and cap apply to the group total.
   const trains = (await provider<TrainOption[]>(`/trains?sid=${sid}`)).map(t => ({ ...t, fare: t.fare * n, soldOut: t.soldOut || skip.includes(t.code) }));
-  return { s, c: { eta: s.eta, oldFare: s.trip.train.fare, refund: s.refundQuote.amount, prefs: s.prefs, trains } };
+  return { s, c: { pax: n, trend: get<'improving' | 'worsening' | 'flat'>(sid + ':trend', 'flat'), eta: s.eta, oldFare: s.trip.train.fare, refund: s.refundQuote.amount, prefs: s.prefs, trains } };
 };
 
 const replan = async (sid: string) => {
@@ -82,17 +83,29 @@ const replan = async (sid: string) => {
 // Simulated flight feed: the delay grows and the agent reacts on its own.
 const timers = new Map<string, NodeJS.Timeout>();
 const stop = (sid: string) => { clearInterval(timers.get(sid)); timers.delete(sid); };
-const monitor = (sid: string) => {
+const feeds: Record<string, number[]> = { worsening: [20, 60, 180], recovering: [20, 95, 75, 40] };
+const monitor = (sid: string, scenario = 'worsening') => {
   stop(sid);
-  const feed = [20, 60, 180];
+  const feed = [...(feeds[scenario] ?? feeds.worsening!)];
   timers.set(sid, setInterval(async () => {
-    const minutes = feed.shift()!;
-    if (!feed.length) stop(sid);
+    const minutes = feed[0];
+    if (minutes === undefined) return stop(sid);
     try {
+      const prev = get<number>(sid + ':delay', 0);
+      set(sid + ':trend', minutes < prev ? 'improving' : minutes > prev ? 'worsening' : 'flat');
       set(sid + ':delay', minutes);
       const s = await state(sid);
       log(sid, `Monitor: flight now ${minutes} min late, ${s.buffer} min to connect${s.risk ? ' (at risk)' : ''}`);
-      if (s.risk && !s.actions.some(a => a.kind === 'book' && a.status !== 'failed')) await replan(sid);
+      if (s.risk && !s.actions.some(a => a.kind === 'book' && a.status !== 'failed')) {
+        await replan(sid);
+        const p = get<Proposal | null>(sid + ':proposal', null);
+        if (p) { log(sid, (await notify(`TripRescue: ${p.advice === 'wait' ? 'delay is shrinking, waiting before rebooking' : 'your connection is at risk'}. Suggested train: ${p.code}.`)) ? 'Telegram alert sent' : 'No Telegram alert (not configured)'); }
+      } else if (!s.risk && get<unknown[]>(sid + ':options', []).length) {
+        await replan(sid);
+        log(sid, 'Delay shrank enough: connection is safe again, no rebooking needed');
+      }
+      feed.shift();
+      if (!feed.length) stop(sid);
     } catch (e) { console.error(e); }
   }, 5000));
 };
@@ -138,16 +151,16 @@ export const routes: Record<string, RouteHandler> = {
     return withCard(await state(sid));
   },
 
-  'POST /api/monitor/start': async (_b, sid) => {
+  'POST /api/monitor/start': async ({ scenario }, sid) => {
     if (!get<boolean>(sid + ':confirmed', true)) throw new Error('Confirm your tickets first');
     log(sid, 'Monitor started');
-    monitor(sid);
+    monitor(sid, scenario);
   },
 
-  'POST /api/prefs': async ({ maxExtra, leaveBy }, sid) => {
+  'POST /api/prefs': async ({ maxExtra, leaveBy, goal }, sid) => {
     const m = Number(maxExtra);
     if (!Number.isFinite(m) || m < 0 || m > BUDGET || !/^([01]\d|2[0-3]):[0-5]\d$/.test(leaveBy)) throw new Error(`Extra must be 0 to ${BUDGET}, time HH:MM`);
-    set(sid + ':prefs', { maxExtra: m, leaveBy });
+    set(sid + ':prefs', { maxExtra: m, leaveBy, goal: goal === 'cheapest' ? 'cheapest' : 'fastest' });
     log(sid, `Preference saved: up to Rs ${m} extra, leave by ${leaveBy}`);
     if (get<boolean>(sid + ':searched', false)) await replan(sid);
   },
